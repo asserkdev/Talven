@@ -1,0 +1,14 @@
+﻿project_path: "data/projects"
+database_path: "data/forgeai.db"
+
+llm_provider: "local"
+
+local_llm_model: "REPLACE_WITH_MODEL"
+
+local_llm_base_url: "http://localhost:11434"
+
+max_context_files: 10
+max_context_chars_per_file: 12000
+
+web_search_enabled: false
+

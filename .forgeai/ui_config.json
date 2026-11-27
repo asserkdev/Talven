@@ -1,0 +1,23 @@
+{
+  "theme": "Obsidian",
+  "accent": "Blue",
+  "font_size": 14,
+  "density": "Comfortable",
+  "sidebar_width": 240,
+  "show_inspector": true,
+  "show_activity": true,
+  "animations": true,
+  "markdown": true,
+  "enter_sends": false,
+  "timestamps": true,
+  "streaming": true,
+  "memory_enabled": true,
+  "memory_limit": 20,
+  "auto_save_memory": true,
+  "show_hidden_files": false,
+  "project_depth": 4,
+  "tool_confirmations": true,
+  "open_last_project": true,
+  "first_launch_complete": true,
+  "project_path": "C:\\Users\\m\\OneDrive\\Desktop\\forgeai"
+}

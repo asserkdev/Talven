@@ -1,0 +1,43 @@
+{
+  "total": 6,
+  "passed": 5,
+  "probes": [
+    {
+      "name": "plan-read",
+      "pass": true,
+      "seconds": 94.3,
+      "notes": "tools=['read_file', 'summarize']"
+    },
+    {
+      "name": "plan-tests",
+      "pass": true,
+      "seconds": 13.7,
+      "notes": "tools=['test_runner', 'review_changes']"
+    },
+    {
+      "name": "math-run",
+      "pass": true,
+      "seconds": 41.4,
+      "notes": "answered 144"
+    },
+    {
+      "name": "attachment-qa",
+      "pass": true,
+      "seconds": 51.3,
+      "notes": "attachment described"
+    },
+    {
+      "name": "tiny-build",
+      "pass": true,
+      "seconds": 143.6,
+      "notes": "file verified"
+    },
+    {
+      "name": "ask-user",
+      "pass": false,
+      "seconds": 77.3,
+      "notes": "assertion: model did not call ask_user: <ask_user>Which color (red or blue) would you like to use?</ask_user>"
+    }
+  ],
+  "generated": "2026-10-14T22:01:29"
+}

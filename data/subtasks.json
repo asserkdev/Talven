@@ -1,0 +1,122 @@
+{
+  "454540fd-570a-464a-af42-0ea220f81cc1": {
+    "goal_id": "bdd8e581-cfe7-4add-abb8-2e112fe1920b",
+    "depends_on": [],
+    "status": "pending"
+  },
+  "a3217108-0088-4d16-8b58-b4914459b7c8": {
+    "goal_id": "bdd8e581-cfe7-4add-abb8-2e112fe1920b",
+    "depends_on": [
+      "454540fd-570a-464a-af42-0ea220f81cc1"
+    ],
+    "status": "pending"
+  },
+  "ca8e1ec5-9f94-45ba-8dcf-e063008ed598": {
+    "goal_id": "bdd8e581-cfe7-4add-abb8-2e112fe1920b",
+    "depends_on": [
+      "a3217108-0088-4d16-8b58-b4914459b7c8"
+    ],
+    "status": "pending"
+  },
+  "868b4860-2e77-4cda-b9b4-4bec954bc179": {
+    "goal_id": "bdd8e581-cfe7-4add-abb8-2e112fe1920b",
+    "depends_on": [
+      "ca8e1ec5-9f94-45ba-8dcf-e063008ed598"
+    ],
+    "status": "pending"
+  },
+  "a5cfa4d8-0228-466a-968b-8d0fe3b60f97": {
+    "goal_id": "bdd8e581-cfe7-4add-abb8-2e112fe1920b",
+    "depends_on": [
+      "868b4860-2e77-4cda-b9b4-4bec954bc179"
+    ],
+    "status": "pending"
+  },
+  "d957a959-f511-4667-952c-00ea913d8b7b": {
+    "goal_id": "bdd8e581-cfe7-4add-abb8-2e112fe1920b",
+    "depends_on": [
+      "a5cfa4d8-0228-466a-968b-8d0fe3b60f97"
+    ],
+    "status": "pending"
+  },
+  "2073da74-3f58-4e95-a5c0-e118303f642a": {
+    "goal_id": "ec103897-bd21-456a-a7b3-e9299ed0ab2b",
+    "depends_on": [],
+    "status": "pending"
+  },
+  "501eaacd-dbb7-4b74-bcdd-fdc760d440ca": {
+    "goal_id": "ec103897-bd21-456a-a7b3-e9299ed0ab2b",
+    "depends_on": [
+      "2073da74-3f58-4e95-a5c0-e118303f642a"
+    ],
+    "status": "pending"
+  },
+  "34486cbb-efb5-43a6-b7eb-ef4102d8ce1e": {
+    "goal_id": "ec103897-bd21-456a-a7b3-e9299ed0ab2b",
+    "depends_on": [
+      "501eaacd-dbb7-4b74-bcdd-fdc760d440ca"
+    ],
+    "status": "pending"
+  },
+  "24d12fde-9f75-4542-88bc-f176fa3b11c4": {
+    "goal_id": "ec103897-bd21-456a-a7b3-e9299ed0ab2b",
+    "depends_on": [
+      "34486cbb-efb5-43a6-b7eb-ef4102d8ce1e"
+    ],
+    "status": "pending"
+  },
+  "191cc3ff-ee0b-4539-a8c7-c5ecc1f5e106": {
+    "goal_id": "ec103897-bd21-456a-a7b3-e9299ed0ab2b",
+    "depends_on": [
+      "24d12fde-9f75-4542-88bc-f176fa3b11c4"
+    ],
+    "status": "pending"
+  },
+  "58a0a47f-57c9-41b8-8312-dfa41eee48e5": {
+    "goal_id": "ec103897-bd21-456a-a7b3-e9299ed0ab2b",
+    "depends_on": [
+      "191cc3ff-ee0b-4539-a8c7-c5ecc1f5e106"
+    ],
+    "status": "pending"
+  },
+  "a411484f-e3ed-4d52-8372-7de8d319e712": {
+    "goal_id": "99ecf479-27b3-4de3-8328-c08803665895",
+    "depends_on": [],
+    "status": "pending"
+  },
+  "b3fad718-8760-4073-892f-b4983bb7dfea": {
+    "goal_id": "99ecf479-27b3-4de3-8328-c08803665895",
+    "depends_on": [
+      "a411484f-e3ed-4d52-8372-7de8d319e712"
+    ],
+    "status": "pending"
+  },
+  "baf8e8b5-f3b1-480b-908b-10f3291fbb40": {
+    "goal_id": "99ecf479-27b3-4de3-8328-c08803665895",
+    "depends_on": [
+      "b3fad718-8760-4073-892f-b4983bb7dfea"
+    ],
+    "status": "pending"
+  },
+  "e4e6025b-6b49-4b19-a262-d954ec61c0e5": {
+    "goal_id": "99ecf479-27b3-4de3-8328-c08803665895",
+    "depends_on": [
+      "baf8e8b5-f3b1-480b-908b-10f3291fbb40"
+    ],
+    "status": "pending"
+  },
+  "e157a64f-c8ea-4fb4-be33-9fd9d5ef4679": {
+    "goal_id": "99ecf479-27b3-4de3-8328-c08803665895",
+    "depends_on": [
+      "e4e6025b-6b49-4b19-a262-d954ec61c0e5"
+    ],
+    "status": "pending"
+  },
+  "835ea0d6-eda0-4464-9410-2784f35f7189": {
+    "goal_id": "99ecf479-27b3-4de3-8328-c08803665895",
+    "depends_on": [
+      "e157a64f-c8ea-4fb4-be33-9fd9d5ef4679"
+    ],
+    "status": "pending"
+  }
+}

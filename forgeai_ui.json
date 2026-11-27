@@ -1,0 +1,7 @@
+﻿{
+  "name": "ForgeAI",
+  "display_name": "ForgeAI — Local AI Workspace",
+  "launcher": "launch_forgeai_gui.pyw",
+  "ui": "premium-desktop",
+  "console": false
+}

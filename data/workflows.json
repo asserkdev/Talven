@@ -1,0 +1,351 @@
+[
+  {
+    "name": "task: you took 461 seconds to give me that answer which is unefficent but now i connec",
+    "key": "project_profile|review_changes|status",
+    "chain": [
+      {
+        "tool": "project_profile",
+        "inputs": {}
+      },
+      {
+        "tool": "review_changes",
+        "inputs": {}
+      },
+      {
+        "tool": "status",
+        "inputs": {}
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "you took 461 seconds to give me that answer which is unefficent but now i connected you to your own code you can seee your own code as a \"project\" do not edit it the reuslts can me unreverseable so yo"
+    ],
+    "created": "2026-11-07T21:15:15",
+    "updated": "2026-11-07T21:15:15"
+  },
+  {
+    "name": "task: What is Python?",
+    "key": "web_search",
+    "chain": [
+      {
+        "tool": "web_search",
+        "inputs": {
+          "query": "What is Python?"
+        }
+      }
+    ],
+    "runs": 38,
+    "successes": 38,
+    "hints": [
+      "What is Python?"
+    ],
+    "created": "2026-11-07T22:46:32",
+    "updated": "2026-11-27T19:35:00"
+  },
+  {
+    "name": "task: Read requirements.txt and tell me which test framework this project uses.",
+    "key": "read_file",
+    "chain": [
+      {
+        "tool": "read_file",
+        "inputs": {
+          "path": "requirements.txt"
+        }
+      }
+    ],
+    "runs": 6,
+    "successes": 6,
+    "hints": [
+      "Read requirements.txt and tell me which test framework this project uses."
+    ],
+    "created": "2026-11-07T23:35:03",
+    "updated": "2026-11-07T23:53:31"
+  },
+  {
+    "name": "task: Calculate 17 * 23. Give only the result.",
+    "key": "calculate",
+    "chain": [
+      {
+        "tool": "calculate",
+        "inputs": {
+          "expression": "17 * 23. Give only the result."
+        }
+      }
+    ],
+    "runs": 4,
+    "successes": 4,
+    "hints": [
+      "Calculate 17 * 23. Give only the result."
+    ],
+    "created": "2026-11-07T23:48:55",
+    "updated": "2026-11-08T17:16:23"
+  },
+  {
+    "name": "task: Calculate 17 * 23",
+    "key": "calculate",
+    "chain": [
+      {
+        "tool": "calculate",
+        "inputs": {
+          "expression": "17 * 23"
+        }
+      }
+    ],
+    "runs": 25,
+    "successes": 25,
+    "hints": [
+      "Calculate 17 * 23"
+    ],
+    "created": "2026-11-07T23:52:43",
+    "updated": "2026-11-27T19:34:58"
+  },
+  {
+    "name": "task: what is your name",
+    "key": "web_search",
+    "chain": [
+      {
+        "tool": "web_search",
+        "inputs": {
+          "query": "what is your name"
+        }
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "what is your name"
+    ],
+    "created": "2026-11-08T20:17:37",
+    "updated": "2026-11-08T20:17:37"
+  },
+  {
+    "name": "task: build a simple tetris recreation simple",
+    "key": "desktop_operator",
+    "chain": [
+      {
+        "tool": "desktop_operator",
+        "inputs": {
+          "action": "list_apps",
+          "query": "next file with a complete write_file tag. Do not repeat prior content."
+        }
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "build a simple tetris recreation simple"
+    ],
+    "created": "2026-11-08T20:39:44",
+    "updated": "2026-11-08T20:39:44"
+  },
+  {
+    "name": "task: Create a file named m.txt in the project saying hi please",
+    "key": "create_file",
+    "chain": [
+      {
+        "tool": "create_file",
+        "inputs": {
+          "path": "m.txt",
+          "content": "hi"
+        }
+      }
+    ],
+    "runs": 2,
+    "successes": 2,
+    "hints": [
+      "Create a file named m.txt in the project saying hi please"
+    ],
+    "created": "2026-11-09T17:35:54",
+    "updated": "2026-11-09T17:36:43"
+  },
+  {
+    "name": "task: Make me a simple Tetris game",
+    "key": "desktop_operator",
+    "chain": [
+      {
+        "tool": "desktop_operator",
+        "inputs": {
+          "action": "list_apps",
+          "query": "next file with a complete write_file tag. Do not repeat prior content."
+        }
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "Make me a simple Tetris game"
+    ],
+    "created": "2026-11-09T18:02:19",
+    "updated": "2026-11-09T18:02:19"
+  },
+  {
+    "name": "task: Run the approved command `python --version`. Use the command output to tell me t",
+    "key": "terminal",
+    "chain": [
+      {
+        "tool": "terminal",
+        "inputs": {
+          "command": "python --version"
+        }
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "Run the approved command `python --version`. Use the command output to tell me the exact Python version in one sentence. Do not create files."
+    ],
+    "created": "2026-11-09T19:49:39",
+    "updated": "2026-11-09T19:49:39"
+  },
+  {
+    "name": "task: make a simple tetris game from scratch",
+    "key": "desktop_operator",
+    "chain": [
+      {
+        "tool": "desktop_operator",
+        "inputs": {
+          "action": "list_apps",
+          "query": "next file with a complete write_file tag. Do not repeat prior content."
+        }
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "make a simple tetris game from scratch"
+    ],
+    "created": "2026-11-10T00:07:39",
+    "updated": "2026-11-10T00:07:39"
+  },
+  {
+    "name": "task: pls create a text file in it put code all the code for tetris do not create task",
+    "key": "desktop_operator",
+    "chain": [
+      {
+        "tool": "desktop_operator",
+        "inputs": {
+          "action": "list_apps",
+          "query": "next file with a complete write_file tag. Do not repeat prior content."
+        }
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "pls create a text file in it put code all the code for tetris do not create tasks or test just put the code in that txt file that you will make"
+    ],
+    "created": "2026-11-11T11:12:29",
+    "updated": "2026-11-11T11:12:29"
+  },
+  {
+    "name": "task: pls tell me today's date",
+    "key": "get_time",
+    "chain": [
+      {
+        "tool": "get_time",
+        "inputs": {}
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "pls tell me today's date"
+    ],
+    "created": "2026-11-14T19:41:15",
+    "updated": "2026-11-14T19:41:15"
+  },
+  {
+    "name": "task: do you have any evidence that today is October 29, 2023.",
+    "key": "get_time",
+    "chain": [
+      {
+        "tool": "get_time",
+        "inputs": {}
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "do you have any evidence that today is October 29, 2023."
+    ],
+    "created": "2026-11-14T19:42:14",
+    "updated": "2026-11-14T19:42:14"
+  },
+  {
+    "name": "task: so what is the real date",
+    "key": "web_search",
+    "chain": [
+      {
+        "tool": "web_search",
+        "inputs": {
+          "query": "so what is the real date"
+        }
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "so what is the real date"
+    ],
+    "created": "2026-11-14T19:42:59",
+    "updated": "2026-11-14T19:42:59"
+  },
+  {
+    "name": "task: web search it",
+    "key": "web_search",
+    "chain": [
+      {
+        "tool": "web_search",
+        "inputs": {
+          "query": "web search it"
+        }
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "web search it"
+    ],
+    "created": "2026-11-14T19:44:21",
+    "updated": "2026-11-14T19:44:21"
+  },
+  {
+    "name": "task: calculate two things",
+    "key": "calculate",
+    "chain": [
+      {
+        "tool": "calculate",
+        "inputs": {
+          "expression": "2 + 2"
+        }
+      }
+    ],
+    "runs": 2,
+    "successes": 2,
+    "hints": [
+      "calculate two things"
+    ],
+    "created": "2026-11-27T19:34:24",
+    "updated": "2026-11-27T19:34:57"
+  },
+  {
+    "name": "task: calculate",
+    "key": "calculate",
+    "chain": [
+      {
+        "tool": "calculate",
+        "inputs": {
+          "expression": "2+2"
+        }
+      }
+    ],
+    "runs": 1,
+    "successes": 1,
+    "hints": [
+      "calculate"
+    ],
+    "created": "2026-11-27T19:34:30",
+    "updated": "2026-11-27T19:34:30"
+  }
+]

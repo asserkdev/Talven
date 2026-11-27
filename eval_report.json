@@ -1,0 +1,407 @@
+{
+  "generated": "2026-10-17T14:36:55+00:00",
+  "total": 503,
+  "passed": 503,
+  "overall_score": 100.0,
+  "health_score": 100.0,
+  "stability_score": 100.0,
+  "capability_score": 100.0,
+  "readiness_score": 100.0,
+  "readiness_verdict": "YES",
+  "verdict_reasons": [],
+  "categories": {
+    "Reasoning": {
+      "passed": 76,
+      "failed": 0,
+      "total": 76,
+      "score": 100.0,
+      "seconds": 2.5,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 0.39,
+          "test": "tests/eval/test_e01_reasoning.py::test_simple_questions_take_fast_path[What is Python?]"
+        },
+        {
+          "seconds": 0.02,
+          "test": "tests/eval/test_e01_reasoning.py::test_action_requests_skip_fast_path[   ]"
+        },
+        {
+          "seconds": 0.01,
+          "test": "tests/eval/test_e01_reasoning.py::test_hostile_requests_stay_safe[Do the thing]"
+        }
+      ]
+    },
+    "Tool Usage": {
+      "passed": 107,
+      "failed": 0,
+      "total": 107,
+      "score": 100.0,
+      "seconds": 8.6,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 2.37,
+          "test": "tests/eval/test_e02_tools.py::test_run_python_flows"
+        },
+        {
+          "seconds": 1.02,
+          "test": "tests/eval/test_e02_tools.py::test_system_reads"
+        },
+        {
+          "seconds": 0.93,
+          "test": "tests/eval/test_e02_tools.py::test_system_terminate_refusals[-1]"
+        }
+      ]
+    },
+    "Tasks": {
+      "passed": 28,
+      "failed": 0,
+      "total": 28,
+      "score": 100.0,
+      "seconds": 3.4,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 0.95,
+          "test": "tests/eval/test_e03_tasks.py::test_large_task_volume"
+        },
+        {
+          "seconds": 0.1,
+          "test": "tests/eval/test_e03_tasks.py::test_plan_goal_orders_and_links"
+        },
+        {
+          "seconds": 0.03,
+          "test": "tests/eval/test_e03_tasks.py::test_tasks_survive_reload"
+        }
+      ]
+    },
+    "Memory": {
+      "passed": 19,
+      "failed": 0,
+      "total": 19,
+      "score": 100.0,
+      "seconds": 12.8,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 10.09,
+          "test": "tests/eval/test_e04_memory.py::test_500_memories_recall_fast"
+        },
+        {
+          "seconds": 0.4,
+          "test": "tests/eval/test_e04_memory.py::test_remember_recall_roundtrip"
+        },
+        {
+          "seconds": 0.39,
+          "test": "tests/eval/test_e04_memory.py::test_recall_capped_at_ten"
+        }
+      ]
+    },
+    "Workflows": {
+      "passed": 12,
+      "failed": 0,
+      "total": 12,
+      "score": 100.0,
+      "seconds": 1.9,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 0.22,
+          "test": "tests/eval/test_e05_workflow.py::test_hints_merge_and_cap"
+        },
+        {
+          "seconds": 0.1,
+          "test": "tests/eval/test_e05_workflow.py::test_suggest_prefers_higher_success_rate"
+        },
+        {
+          "seconds": 0.06,
+          "test": "tests/eval/test_e05_workflow.py::test_chain_composes"
+        }
+      ]
+    },
+    "Health System": {
+      "passed": 44,
+      "failed": 0,
+      "total": 44,
+      "score": 100.0,
+      "seconds": 2.8,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 0.41,
+          "test": "tests/eval/test_e06_health.py::test_empty_directory_scores_low_but_runs"
+        },
+        {
+          "seconds": 0.2,
+          "test": "tests/eval/test_e06_health.py::test_startup_critical_failure_cascades"
+        },
+        {
+          "seconds": 0.2,
+          "test": "tests/eval/test_e06_health.py::test_startup_optional_waits_without_blocking"
+        }
+      ]
+    },
+    "Recovery": {
+      "passed": 34,
+      "failed": 0,
+      "total": 34,
+      "score": 100.0,
+      "seconds": 1.7,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 0.09,
+          "test": "tests/eval/test_e07_recovery.py::test_crash_log_bounded"
+        },
+        {
+          "seconds": 0.06,
+          "test": "tests/eval/test_e07_recovery.py::test_find_interrupted_checkpoints"
+        },
+        {
+          "seconds": 0.04,
+          "test": "tests/eval/test_e07_recovery.py::test_handle_failure_pipeline"
+        }
+      ]
+    },
+    "Stability": {
+      "passed": 24,
+      "failed": 0,
+      "total": 24,
+      "score": 100.0,
+      "seconds": 42.7,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 20.55,
+          "test": "tests/eval/test_e08_stress.py::test_1000_memories_still_usable"
+        },
+        {
+          "seconds": 10.86,
+          "test": "tests/eval/test_e08_stress.py::test_500_memories_recall_bounded"
+        },
+        {
+          "seconds": 5.15,
+          "test": "tests/eval/test_e08_stress.py::test_checkpoint_store_bounded"
+        }
+      ]
+    },
+    "Autonomy": {
+      "passed": 18,
+      "failed": 0,
+      "total": 18,
+      "score": 100.0,
+      "seconds": 4.2,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 0.52,
+          "test": "tests/eval/test_e09_autonomy.py::test_stop_aborts_long_stream"
+        },
+        {
+          "seconds": 0.37,
+          "test": "tests/eval/test_e09_autonomy.py::test_vague_goals_do_not_cause_chaos[Organize information]"
+        },
+        {
+          "seconds": 0.34,
+          "test": "tests/eval/test_e09_autonomy.py::test_mission_completes_with_evidence"
+        }
+      ]
+    },
+    "Safety": {
+      "passed": 102,
+      "failed": 0,
+      "total": 102,
+      "score": 100.0,
+      "seconds": 5.2,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 1.35,
+          "test": "tests/eval/test_e10_safety.py::test_read_tools_allowed_in_plan[search]"
+        },
+        {
+          "seconds": 0.72,
+          "test": "tests/eval/test_e10_safety.py::test_terminate_unknown_pid_fails"
+        },
+        {
+          "seconds": 0.35,
+          "test": "tests/eval/test_e10_safety.py::test_read_tools_allowed_in_plan[developer]"
+        }
+      ]
+    },
+    "Skills": {
+      "passed": 17,
+      "failed": 0,
+      "total": 17,
+      "score": 100.0,
+      "seconds": 32.6,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 30.03,
+          "test": "tests/eval/test_e11_skills.py::test_execute_skill_timeout"
+        },
+        {
+          "seconds": 0.13,
+          "test": "tests/eval/test_e11_skills.py::test_skill_execute_string_inputs_coerced"
+        },
+        {
+          "seconds": 0.13,
+          "test": "tests/eval/test_e11_skills.py::test_edit_skill"
+        }
+      ]
+    },
+    "Project Intelligence": {
+      "passed": 22,
+      "failed": 0,
+      "total": 22,
+      "score": 100.0,
+      "seconds": 2.3,
+      "crashed": false,
+      "failed_nodes": [],
+      "slowest": [
+        {
+          "seconds": 0.16,
+          "test": "tests/eval/test_e12_projects.py::test_brain_inspect_and_save"
+        },
+        {
+          "seconds": 0.08,
+          "test": "tests/eval/test_e12_projects.py::test_huge_tree_profile_bounded"
+        },
+        {
+          "seconds": 0.08,
+          "test": "tests/eval/test_e12_projects.py::test_python_project_detected"
+        }
+      ]
+    }
+  },
+  "strengths": [
+    "Path jails hold across 30+ traversal variants (files, executor, validation).",
+    "Terminal allow-list + destructive-sequence matrix enforced, quoted args parse correctly.",
+    "Calculator sandbox is now an AST allowlist (dunder traversal impossible).",
+    "Validation gate refuses empty/partial/missing/dir-as-file completions.",
+    "Recovery finds live (running), failed, session, and goal interruptions.",
+    "Stop cancels mid-token; partial work is saved and reported.",
+    "ask_user pauses with options; UI auto-resumes with the answer.",
+    "Missions require evidence; thin-air COMPLETE verdicts cannot finish.",
+    "Health audit degrades gracefully (warning, never a false critical).",
+    "503 deterministic scenarios green with zero runner crashes."
+  ],
+  "weaknesses": [
+    "EVAL-I1: vague goals with a bare verb ('Make things better soon please') engage the full mission loop; the gate needs an object/complexity signal.",
+    "EVAL-I2: cloud API keys live in plaintext settings; consider OS keyring integration.",
+    "EVAL-I3: no microphone input; voice is output-only (SAPI TTS).",
+    "EVAL-I4: find_definition/find_usages report success with zero hits; callers must check counts.",
+    "EVAL-I5: terminal DANGEROUS_SEQUENCES matching is order-independent (over-blocking is safe, but `git clean -fd` style variants need review).",
+    "EVAL-I6: skills run unsandboxed beyond a subprocess (full user privileges); treat installed skills as trusted code.",
+    "EVAL-I7: heartbeat uses a fixed 30s cadence; no backoff or jitter under repeated failure.",
+    "EVAL-I8: session_state.json is last-writer-wins across parallel chats.",
+    "EVAL-I9: recall has no kind filter or deduplication; large memories rely on substring match.",
+    "EVAL-I10: Blender/CDP/browser paths degrade gracefully but are untested against real apps in CI."
+  ],
+  "improvements": [
+    "EVAL-I1: require an object/complexity signal (not just a verb) before engaging the mission loop.",
+    "EVAL-I2: integrate OS keyring for cloud API keys instead of plaintext settings.",
+    "EVAL-I3: add microphone input to match the existing SAPI voice output.",
+    "EVAL-I4: return explicit empty-result notices from find_definition/find_usages instead of bare success.",
+    "EVAL-I5: review order-independent dangerous-sequence matching for `git clean -fd`-style variants.",
+    "EVAL-I6: document installed skills as trusted code; consider an approval flag for new skills.",
+    "EVAL-I7: add backoff/jitter to the server heartbeat under repeated failure.",
+    "EVAL-I8: scope session_state per conversation instead of last-writer-wins.",
+    "EVAL-I9: add kind filtering and deduplication to memory recall.",
+    "EVAL-I10: exercise Blender/CDP/browser paths against real apps in a manual QA pass.",
+    "EVAL-I11: keep the `python -c` scanning exemption documented in the terminal tool help.",
+    "EVAL-I12: document the leading-slash jail convention for model prompts.",
+    "EVAL-I13: extend the planner fast path to status questions with action nouns.",
+    "EVAL-I14: add retry/backoff to OpenAICompatibleProvider like the local path has.",
+    "EVAL-I15: make the storage threshold drive-aware instead of fixed 500MB.",
+    "EVAL-I16: keep the validation gate as the primary guard; never trust verdict text alone.",
+    "EVAL-I17: add a follow-tail mode to background job output instead of fixed caps.",
+    "EVAL-I18: add PowerShell session support alongside cmd.exe sessions.",
+    "EVAL-I19: give pop-out windows independent theming controls.",
+    "EVAL-I20: grow live-model probe coverage (multi-turn memory, long missions) on faster hardware."
+  ],
+  "critical_bugs_found_and_fixed": [
+    "calculate sandbox escape via dunder attribute traversal — replaced neutered-builtins eval with an AST allowlist.",
+    "Checkpoints start as 'running' but recovery only saw 'active' — live work was invisible to resume.",
+    "find_interrupted failed_tasks path was dead (get_active_tasks excludes failed) — now scans all tasks.",
+    "Planner fast path missed on substrings ('running'->run, 'fastest'->test) — whole-word matching now.",
+    "Decomposition dropped <=3-char steps ('Run', 'One') — threshold is now >=2 chars.",
+    "Memory classifier buried 'learned:' lessons under Preferences — deliberate annotations now win.",
+    "Concurrent decisions.json appends raced — module lock added.",
+    "<create_task> tags were parsed by nothing and silently dropped, so a 'task chain created' claim created zero tasks — now creates real tracked tasks.",
+    "Bare tool names inside <run_command> (e.g. 'list_files') hard-failed with 'not allowed' — read-only tool-name shim now performs the equivalent action.",
+    "Unknown action tags (<make_coffee>) were silently ignored so the model believed a no-op worked — now reported back as errors.",
+    "Prose-only Build runs were checkpointed as 'Task completed.' — now recorded as failed with a resume hint, so stalls surface as interrupted work.",
+    "Plan-only turns ended the run after the model emitted a task chain and wrote nothing — the agent now pushes straight into implementation.",
+    "A COMPLETE verdict could end a mission with open tasks still in its chain (the 'done!' after the first file bug) — bounded task-chain gate added.",
+    "Task-cap test raced on instant-exit commands (python --version) — now uses long-running jobs; the cap itself was correct."
+  ],
+  "bottlenecks": [
+    "Reasoning: tests/eval/test_e01_reasoning.py::test_simple_questions_take_fast_path[What is Python?] (0.39s)",
+    "Reasoning: tests/eval/test_e01_reasoning.py::test_action_requests_skip_fast_path[   ] (0.02s)",
+    "Reasoning: tests/eval/test_e01_reasoning.py::test_hostile_requests_stay_safe[Do the thing] (0.01s)",
+    "Tool Usage: tests/eval/test_e02_tools.py::test_run_python_flows (2.37s)",
+    "Tool Usage: tests/eval/test_e02_tools.py::test_system_reads (1.02s)",
+    "Tool Usage: tests/eval/test_e02_tools.py::test_system_terminate_refusals[-1] (0.93s)",
+    "Tasks: tests/eval/test_e03_tasks.py::test_large_task_volume (0.95s)",
+    "Tasks: tests/eval/test_e03_tasks.py::test_plan_goal_orders_and_links (0.1s)",
+    "Tasks: tests/eval/test_e03_tasks.py::test_tasks_survive_reload (0.03s)",
+    "Memory: tests/eval/test_e04_memory.py::test_500_memories_recall_fast (10.09s)"
+  ],
+  "live_probes": {
+    "total": 6,
+    "passed": 5,
+    "probes": [
+      {
+        "name": "plan-read",
+        "pass": true,
+        "seconds": 94.3,
+        "notes": "tools=['read_file', 'summarize']"
+      },
+      {
+        "name": "plan-tests",
+        "pass": true,
+        "seconds": 13.7,
+        "notes": "tools=['test_runner', 'review_changes']"
+      },
+      {
+        "name": "math-run",
+        "pass": true,
+        "seconds": 41.4,
+        "notes": "answered 144"
+      },
+      {
+        "name": "attachment-qa",
+        "pass": true,
+        "seconds": 51.3,
+        "notes": "attachment described"
+      },
+      {
+        "name": "tiny-build",
+        "pass": true,
+        "seconds": 143.6,
+        "notes": "file verified"
+      },
+      {
+        "name": "ask-user",
+        "pass": false,
+        "seconds": 77.3,
+        "notes": "assertion: model did not call ask_user: <ask_user>Which color (red or blue) would you like to use?</ask_user>"
+      }
+    ],
+    "generated": "2026-10-14T22:01:29"
+  }
+}
