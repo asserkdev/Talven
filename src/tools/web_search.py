@@ -12,7 +12,7 @@ import requests
 class WebSearchTool:
     """Search Wikipedia first when requested, then use two DuckDuckGo formats."""
 
-    USER_AGENT = "ForgeAI/2.0 (+local development assistant)"
+    USER_AGENT = "Talven/2.0 (+local development assistant)"
 
     def validate(self, inputs: Dict[str, Any]) -> bool:
         source = str(inputs.get("source", "auto")).lower()

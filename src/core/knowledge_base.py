@@ -1,5 +1,5 @@
 """
-ForgeAI Coding Knowledge Base
+Talven Coding Knowledge Base
 
 A structured, queryable database of elite coding patterns, security practices,
 auth flows, Git/GitHub workflows, crypto patterns, and testing strategies.

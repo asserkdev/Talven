@@ -1,5 +1,5 @@
 """
-Create a Windows desktop shortcut for ForgeAI.
+Create a Windows desktop shortcut for Talven.
 Uses Windows Script Host COM object — no extra dependencies needed.
 """
 import os
@@ -36,9 +36,9 @@ def create_shortcut():
         print("ERROR: could not find Python executable")
         sys.exit(1)
 
-    launch_script = project_root / "launch_forgeai_gui.pyw"
-    icon_path      = project_root / "assets" / "forgeai.ico"
-    shortcut_path  = desktop / "ForgeAI.lnk"
+    launch_script = project_root / "launch_talven_gui.pyw"
+    icon_path      = project_root / "assets" / "talven.ico"
+    shortcut_path  = desktop / "Talven.lnk"
 
     try:
         import win32com.client
@@ -47,17 +47,18 @@ def create_shortcut():
         shortcut.TargetPath      = str(pythonw)
         shortcut.Arguments       = f'"{launch_script}"'
         shortcut.WorkingDirectory = str(project_root)
-        shortcut.IconLocation    = str(icon_path)
-        shortcut.Description     = "ForgeAI — Local AI Development Workspace"
+        if icon_path.exists():
+            shortcut.IconLocation = str(icon_path)
+        shortcut.Description     = "Talven — Local AI Development Workspace"
         shortcut.Save()
         print(f"Created shortcut: {shortcut_path}")
         return
     except ImportError:
         pass
 
-    # Fallback: create a .vbs launcher on the desktop that calls our ForgeAI.vbs
-    vbs_launcher = project_root / "ForgeAI.vbs"
-    desktop_vbs  = desktop / "ForgeAI.vbs"
+    # Fallback: create a .vbs launcher on the desktop that calls our Talven.vbs
+    vbs_launcher = project_root / "Talven.vbs"
+    desktop_vbs  = desktop / "Talven.vbs"
 
     try:
         import shutil

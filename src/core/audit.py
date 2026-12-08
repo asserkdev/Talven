@@ -1,5 +1,5 @@
 """
-ForgeAI self-audit system: detect problems before failure occurs.
+Talven self-audit system: detect problems before failure occurs.
 
 Checks (all generic — no project-specific assumptions):
 - Required files and directories exist
@@ -31,7 +31,7 @@ REQUIRED_PATHS = [
     "src/tools/registry.py",
     "src/llm/local_llm.py",
     "src/gui/main.py",
-    "data/forgeai_settings.json",
+    "data/talven_settings.json",
 ]
 
 CORE_MODULES = [
@@ -243,7 +243,7 @@ class SelfAudit:
                 "issues": issues}
 
     def _check_memory_integrity(self) -> Dict[str, Any]:
-        mem_file = self.data / "forgeai_memory.json"
+        mem_file = self.data / "talven_memory.json"
         if not mem_file.exists():
             return {"name": "memory_integrity", "ok": True,
                     "detail": "no memory store yet", "issues": []}
@@ -283,12 +283,12 @@ class SelfAudit:
         if settings is None:
             try:
                 settings = json.loads(
-                    (self.data / "forgeai_settings.json").read_text(encoding="utf-8"))
+                    (self.data / "talven_settings.json").read_text(encoding="utf-8"))
             except Exception as exc:
                 return {"name": "configuration", "ok": False,
                         "detail": f"settings unreadable: {exc}",
                         "issues": [Issue("critical", "config", "Settings file missing or corrupt.",
-                                           "Restore data/forgeai_settings.json.")] }
+                                           "Restore data/talven_settings.json.")] }
         problems = []
         for key, types in SETTING_TYPES.items():
             if key in settings and not isinstance(settings[key], types):

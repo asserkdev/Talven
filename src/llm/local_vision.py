@@ -1,6 +1,6 @@
 """Optional local image understanding through an OpenAI-compatible server.
 
-This is deliberately a companion, not a replacement for ForgeAI's primary
+This is deliberately a companion, not a replacement for Talven's primary
 coding model.  It turns user-selected image attachments into bounded text
 evidence which the main agent can then reason about alongside the request.
 """

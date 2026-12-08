@@ -24,7 +24,7 @@ def make_agent(work_mode="Build", **kwargs):
     provider.chat.return_value = "ok"
     provider.stream_chat.return_value = iter(())
     provider.is_simple_request.return_value = False
-    return Agent(provider, "forgeai", project_path=str(kwargs.pop("project_path", ".")),
+    return Agent(provider, "talven", project_path=str(kwargs.pop("project_path", ".")),
                  mode="developer", work_mode=work_mode, **kwargs)
 
 
@@ -60,7 +60,7 @@ def test_stopped_run_reports_partial_work(tmp_path):
         yield from tokens[1:]
 
     provider.stream_chat = gen
-    agent = Agent(provider, "forgeai", project_path=str(tmp_path),
+    agent = Agent(provider, "talven", project_path=str(tmp_path),
                   mode="developer", work_mode="Ask")
     result = agent.run_stream("What is up?")
     assert result["success"] is True

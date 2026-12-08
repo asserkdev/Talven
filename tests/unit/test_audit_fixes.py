@@ -184,7 +184,7 @@ def test_executor_truncation_marker_not_written(tmp_path):
         '<write_file path="part.py">print(1)\n')
     assert result.files_written
     content = (tmp_path / "part.py").read_text(encoding="utf-8")
-    assert "FORGEAI-TRUNCATED-CHUNK" not in content
+    assert "TALVEN-TRUNCATED-CHUNK" not in content
     assert "print(1)" in content
 
 

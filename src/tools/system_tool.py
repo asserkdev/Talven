@@ -1,4 +1,4 @@
-"""ForgeAI system tool: professional device interaction.
+"""Talven system tool: professional device interaction.
 
 Read the machine (OS/CPU/memory/disk), list and inspect processes,
 terminate only non-critical processes by PID, and raise user

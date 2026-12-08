@@ -1,7 +1,7 @@
 """
-ForgeAI configuration.
+Talven configuration.
 
-Provides both the ForgeAIConfig dataclass and the load_config()
+Provides both the TalvenConfig dataclass and the load_config()
 function for loading JSON configuration files with safe defaults.
 """
 from dataclasses import dataclass
@@ -11,39 +11,39 @@ from typing import Any, Dict
 
 ROOT = Path(__file__).resolve().parents[2]
 
-CONFIG_PATH = ROOT / "forgeai.json"
+CONFIG_PATH = ROOT / "talven.json"
 
-# Paths that forgeai.py and GUI expect from load_config()
+# Safe defaults for the Talven GUI and local runtime.
 _DEFAULTS: Dict[str, Any] = {
-    "model_name": "lmstudio-community/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
-    "local_llm_model": "lmstudio-community/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
+    "model_name": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:q5_k_m",
+    "local_llm_model": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:q5_k_m",
     "server_host": "127.0.0.1",
-    "server_port": 8080,
+    "server_port": 8081,
     "context_size": 2048,
     "max_tokens": 768,
     "model_profile": "balanced",
     "coding_workflow": "Auto",
     "project_path": str(ROOT / "data" / "projects"),
-    "database_path": str(ROOT / "data" / "forgeai.db"),
+    "database_path": str(ROOT / "data" / "talven.db"),
     "web_search_enabled": True,
     "llm_provider": "local",
-    "local_llm_base_url": "http://127.0.0.1:8080",
+    "local_llm_base_url": "http://127.0.0.1:8081",
     "max_context_files": 10,
     "max_context_chars_per_file": 12000,
 }
 
 
 @dataclass
-class ForgeAIConfig:
-    model_name: str = "lmstudio-community/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M"
+class TalvenConfig:
+    model_name: str = "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:q5_k_m"
     server_host: str = "127.0.0.1"
-    server_port: int = 8080
+    server_port: int = 8081
     context_size: int = 2048
     max_tokens: int = 768
     model_profile: str = "balanced"
     coding_workflow: str = "Auto"
     project_path: str = str(ROOT / "data" / "projects")
-    database_path: str = str(ROOT / "data" / "forgeai.db")
+    database_path: str = str(ROOT / "data" / "talven.db")
     web_search_enabled: bool = True
 
     @classmethod
@@ -87,9 +87,13 @@ class ForgeAIConfig:
         }
 
 
+# Compatibility import only; new code should use TalvenConfig.
+TalvenConfig = TalvenConfig
+
+
 def load_config(path=CONFIG_PATH) -> Dict[str, Any]:
     """
-    Load the ForgeAI configuration and return a plain dict.
+    Load the Talven configuration and return a plain dict.
 
     Merges defaults so callers can rely on all expected keys existing.
     """

@@ -1,4 +1,4 @@
-"""ForgeAI request mode switch tool."""
+"""Talven request mode switch tool."""
 
 from __future__ import annotations
 

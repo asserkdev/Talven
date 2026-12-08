@@ -5,12 +5,12 @@ def test_text_attachment_is_read_only_and_includes_a_bounded_excerpt(tmp_path):
     from src.core.attachments import AttachmentContext
 
     source = tmp_path / "notes.txt"
-    source.write_text("hello ForgeAI", encoding="utf-8")
+    source.write_text("hello Talven", encoding="utf-8")
     result = AttachmentContext().describe([str(source)])
 
     assert "USER-SELECTED ATTACHMENTS" in result
-    assert "hello ForgeAI" in result
-    assert source.read_text(encoding="utf-8") == "hello ForgeAI"
+    assert "hello Talven" in result
+    assert source.read_text(encoding="utf-8") == "hello Talven"
 
 
 def test_folder_attachment_lists_files_without_generated_or_git_trees(tmp_path):

@@ -1,5 +1,5 @@
 """
-ForgeAI Working Memory / Scratchpad
+Talven Working Memory / Scratchpad
 
 A rolling per-task scratchpad the agent writes to during execution.
 Gets injected into each subsequent LLM call so the model can build

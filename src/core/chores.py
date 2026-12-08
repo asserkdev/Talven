@@ -1,5 +1,5 @@
 """
-ForgeAI chores: scheduled and file-triggered autonomous work.
+Talven chores: scheduled and file-triggered autonomous work.
 
 A chore is {name, prompt, trigger, enabled, last_run, run_count} where
 trigger is {"type": "interval", "minutes": N} or {"type": "filewatch",

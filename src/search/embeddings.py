@@ -1,5 +1,5 @@
 """
-ForgeAI Embedding Search
+Talven Embedding Search
 
 Drop-in replacement for SemanticSearch that uses real vector embeddings
 when sentence-transformers is available, falling back to keyword overlap.

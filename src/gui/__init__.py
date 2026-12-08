@@ -1,1 +1,1 @@
-﻿"""ForgeAI GUI."""
+﻿"""Talven GUI."""

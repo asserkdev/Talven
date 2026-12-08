@@ -87,7 +87,7 @@ class TerminalTool:
         normalized = [part.lower() for part in args]
         for sequence in cls.DANGEROUS_SEQUENCES:
             if all(item in normalized for item in sequence):
-                return "This destructive or publish command is blocked by ForgeAI's developer terminal."
+                return "This destructive or publish command is blocked by Talven's developer terminal."
         return None
 
     def validate(self, inputs: Dict[str, Any]) -> bool:
@@ -264,7 +264,7 @@ class TerminalTool:
     # Named cmd.exe sessions where cwd/env persist between calls, so the
     # agent can `cd` around and keep venvs activated like a human would.
     _SHELLS: Dict[str, Dict[str, Any]] = {}
-    _SENTINEL = "FORGEAI_CMD_DONE_7f3a"
+    _SENTINEL = "TALVEN_CMD_DONE_7f3a"
 
     def _get_shell(self, name: str, project_path=None):
         with self._jobs_lock():

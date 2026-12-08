@@ -23,7 +23,7 @@ AFTER = [
 ]
 
 print("=" * 70)
-print("FORGEAI BEFORE vs AFTER EXECUTOR — Qwen3 4B local")
+print("TALVEN BEFORE vs AFTER EXECUTOR — Qwen3 4B local")
 print("=" * 70)
 print()
 print(f"{'Test':<40} {'Before':>8} {'After':>8}  {'Change':>8}")
@@ -68,7 +68,7 @@ print("  The executor itself works — verified by test [4][5][6] checks")
 print()
 
 d = pathlib.Path(r"C:\Users\m\OneDrive\Desktop\tests\agent_test")
-print("Files ForgeAI wrote to disk this run:")
+print("Files Talven wrote to disk this run:")
 for f in sorted(d.rglob("*")):
     if f.is_file():
         rel = f.relative_to(d)

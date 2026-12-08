@@ -7,7 +7,7 @@ def setup():
         exist_ok=True,
     )
 
-    print("ForgeAI directories are ready.")
+    print("Talven directories are ready.")
 
 
 if __name__ == "__main__":

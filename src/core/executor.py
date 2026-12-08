@@ -1,5 +1,5 @@
 """
-ForgeAI Autonomous Execution Engine
+Talven Autonomous Execution Engine
 
 Solves the core problem: small LLMs write code in chat instead of calling tools.
 
@@ -67,7 +67,7 @@ _DIR_TAG = re.compile(
 
 # Matches: <create_task>Task title here</create_task> or
 # <create_task title="...">optional longer description</create_task>.
-# Unlike file/command tags this creates a tracked ForgeAI task so the
+# Unlike file/command tags this creates a tracked Talven task so the
 # model can plan visibly instead of only claiming to.
 _TASK_TAG = re.compile(
     r'<create_task(?:\s+title=["\']([^"\']+)["\'])?\s*>(.*?)</create_task>',
@@ -322,7 +322,7 @@ class AutonomousExecutor:
         # clear the file is a partial chunk, not a complete artifact.
         for name in ("write_file", "create_file", "append_file"):
             if f"<{name}" in response_text and f"</{name}>" not in response_text:
-                response_text += f"\n</{name}>\n<!-- FORGEAI-TRUNCATED-CHUNK: resumed with append_file -->"
+                response_text += f"\n</{name}>\n<!-- TALVEN-TRUNCATED-CHUNK: resumed with append_file -->"
 
         # 1. XML-style write_file tags (most reliable)
         for m in _WRITE_TAG.finditer(response_text):

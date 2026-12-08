@@ -1,4 +1,4 @@
-"""One source of truth for ForgeAI capabilities and action safety."""
+"""One source of truth for Talven capabilities and action safety."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
@@ -18,7 +18,7 @@ class Capability:
 
 
 class CapabilityRegistry:
-    """Describes what ForgeAI can do and the review threshold for each action."""
+    """Describes what Talven can do and the review threshold for each action."""
 
     def __init__(self, capabilities: Iterable[Capability] = ()):
         self._items: Dict[str, Capability] = {item.name: item for item in capabilities}
@@ -47,7 +47,7 @@ DEFAULT_CAPABILITIES = (
     Capability("read_file", "Read project files", "automatic", "project"),
     Capability("search_files", "Search project source", "automatic", "project"),
     Capability("write_file", "Write project files", "review", "project"),
-    Capability("self_edit", "Repair ForgeAI source with audit history", "review", "forgeai"),
+    Capability("self_edit", "Repair Talven source with audit history", "review", "talven"),
     Capability("terminal", "Run an allow-listed development command", "automatic", "execution"),
     Capability("test_runner", "Run project tests", "automatic", "verification"),
     Capability("linter", "Run project linting or compilation", "automatic", "verification"),

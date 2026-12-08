@@ -1,4 +1,4 @@
-"""Controlled cleanup of ForgeAI's own local state."""
+"""Controlled cleanup of Talven's own local state."""
 from __future__ import annotations
 
 import os
@@ -17,8 +17,8 @@ ERASE_ATTEMPTS = 3
 ERASE_RETRY_SECONDS = 1.0
 
 
-def erase_forgeai_state(data_root: Path) -> dict:
-    """Remove ForgeAI state files while preserving project data and the folder.
+def erase_talven_state(data_root: Path) -> dict:
+    """Remove Talven state files while preserving project data and the folder.
 
     Keeping the directory itself avoids Windows/OneDrive reparse-point ACLs and
     avoids removing the directory the running app uses for its next startup.

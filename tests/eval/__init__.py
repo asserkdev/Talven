@@ -1,1 +1,1 @@
-"""ForgeAI evaluation suite: 500+ adversarial validation scenarios."""
+"""Talven evaluation suite: 500+ adversarial validation scenarios."""

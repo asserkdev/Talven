@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 class ToolRegistry:
     """
-    ForgeAI project-aware tool registry.
+    Talven project-aware tool registry.
 
     Tools registered here are available to the Agent.
     All file/terminal operations are sandboxed to project_path.
@@ -206,7 +206,7 @@ class ToolRegistry:
         try:
             target.relative_to(root)
         except ValueError:
-            raise ValueError("Path escapes the ForgeAI project directory")
+            raise ValueError("Path escapes the Talven project directory")
         return target
 
     def _is_excluded(self, path: Path) -> bool:

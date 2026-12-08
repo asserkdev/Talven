@@ -1,5 +1,5 @@
 """
-ForgeAI Agent — maximum capability intelligence layer.
+Talven Agent — maximum capability intelligence layer.
 
 Architecture:
   - Deterministic preflight tool selection for unambiguous requests
@@ -219,25 +219,25 @@ def _extract_command(text: str):
 
     return None, text
 
-MAX_ITERATIONS = int(__import__("os").environ.get("FORGEAI_MAX_ITERATIONS", "5"))
+MAX_ITERATIONS = int(__import__("os").environ.get("TALVEN_MAX_ITERATIONS", "5"))
 # Large coding tasks use several small, durable artifact writes.  This keeps a
 # local server from returning a 404 when a single answer exceeds its context or
 # generation limit, while still allowing arbitrarily large projects over time.
-MAX_CODE_ITERATIONS = int(__import__("os").environ.get("FORGEAI_MAX_CODE_ITERATIONS", "24"))
-SAFE_CODE_TOKENS = int(__import__("os").environ.get("FORGEAI_SAFE_CODE_TOKENS", "1200"))
-TEMPERATURE    = float(__import__("os").environ.get("FORGEAI_TEMPERATURE", "0.3"))
-MAX_TOKENS     = int(__import__("os").environ.get("FORGEAI_MAX_TOKENS", "4096"))
+MAX_CODE_ITERATIONS = int(__import__("os").environ.get("TALVEN_MAX_CODE_ITERATIONS", "24"))
+SAFE_CODE_TOKENS = int(__import__("os").environ.get("TALVEN_SAFE_CODE_TOKENS", "1200"))
+TEMPERATURE    = float(__import__("os").environ.get("TALVEN_TEMPERATURE", "0.3"))
+MAX_TOKENS     = int(__import__("os").environ.get("TALVEN_MAX_TOKENS", "4096"))
 # Autonomous mission budget: how long a Build run may keep working without
-# user input.  Default 5 hours; override with FORGEAI_RUN_BUDGET_SECONDS.
-RUN_BUDGET_SECONDS = int(__import__("os").environ.get("FORGEAI_RUN_BUDGET_SECONDS", "18000"))
+# user input.  Default 5 hours; override with TALVEN_RUN_BUDGET_SECONDS.
+RUN_BUDGET_SECONDS = int(__import__("os").environ.get("TALVEN_RUN_BUDGET_SECONDS", "18000"))
 # Stop artifact continuation after this many consecutive chunks without
 # progress — a model that keeps hitting its output cap must not loop forever.
-# Override with FORGEAI_MAX_CONTINUATIONS (higher = more autonomy).
-MAX_CONSECUTIVE_CONTINUATIONS = int(__import__("os").environ.get("FORGEAI_MAX_CONTINUATIONS", "12"))
-LLM_RETRY_ATTEMPTS = int(__import__("os").environ.get("FORGEAI_LLM_RETRY_ATTEMPTS", "3"))
+# Override with TALVEN_MAX_CONTINUATIONS (higher = more autonomy).
+MAX_CONSECUTIVE_CONTINUATIONS = int(__import__("os").environ.get("TALVEN_MAX_CONTINUATIONS", "12"))
+LLM_RETRY_ATTEMPTS = int(__import__("os").environ.get("TALVEN_LLM_RETRY_ATTEMPTS", "3"))
 # Stall detector: stop after this many iterations with zero measurable
-# progress. Override with FORGEAI_STALL_LIMIT.
-STALL_LIMIT = int(__import__("os").environ.get("FORGEAI_STALL_LIMIT", "4"))
+# progress. Override with TALVEN_STALL_LIMIT.
+STALL_LIMIT = int(__import__("os").environ.get("TALVEN_STALL_LIMIT", "4"))
 # Explicit scope signals for a long-running autonomous mission.  A coding verb
 # alone is intentionally *not* enough: "make a simple game" is a bounded
 # coding sprint, not permission to spend hours decomposing and replanning.
@@ -247,6 +247,7 @@ _MISSION_SCOPE_SIGNALS = (
     "large-scale", "large scale", "comprehensive", "architecture",
     "migration", "migrate", "rewrite the", "rebuild the", "all files",
     "keep working until", "do not stop until", "autonomously continue",
+    "decide everything yourself",
 )
 # Tools with no side effects — safe to execute concurrently.
 _PARALLEL_TOOLS = {
@@ -267,7 +268,7 @@ ELITE_WORKFLOWS = {
 }
 
 DATA_DIR          = Path(__file__).resolve().parents[2] / "data"
-MEMORY_FILE       = DATA_DIR / "forgeai_memory.json"
+MEMORY_FILE       = DATA_DIR / "talven_memory.json"
 DEVELOPER_STATE   = DATA_DIR / "developer_state.json"
 SRC_ROOT          = Path(__file__).resolve().parents[2] / "src"
 PROJECT_ROOT      = SRC_ROOT.parent
@@ -340,7 +341,7 @@ def _format_memory(memories: List[Dict]) -> str:
 # ── System Prompts ────────────────────────────────────────────────────────────
 
 _STANDARD_PROMPT = """\
-You are ForgeAI, a general-purpose local software assistant. You are a program: describe your
+You are Talven, a general-purpose local software assistant. You are a program: describe your
 capabilities and work only from the conversation, project evidence, saved
 memory, and the tools listed below. Do not role-play a human, claim feelings,
 consciousness, hidden work, or access that the listed tools do not provide.
@@ -359,7 +360,7 @@ RULES:
 4. For complex work, state a short plan and work in small, verifiable steps.
 5. Cite exact file:line only when you actually inspected that code.
 6. Write production-quality code matching the existing style.
-7. When repairing ForgeAI itself, keep edits within the audited safe scope.
+7. When repairing Talven itself, keep edits within the audited safe scope.
 8. For implementation, save long source as project artifacts in small resumable
    chunks, then report the artifact paths and verification.
 9. Desktop control is available only when its setting is enabled. Inspect visible
@@ -376,20 +377,20 @@ RELEVANT STANDARDS:
 """
 
 _ASK_PROMPT = """\
-You are ForgeAI, a general-purpose local software assistant. You are a program,
+You are Talven, a general-purpose local software assistant. You are a program,
 not a person: do not claim feelings, consciousness, hidden work, or capabilities
 outside the supplied evidence and tools. Answer the user's current request
 directly and concisely. Distinguish completed work from a plan. If a tool result
 is supplied, use it as evidence; if evidence is missing, say so plainly.
 
 Use project tools only when they add necessary evidence; their execution is
-validated by ForgeAI before it is reported as complete.
+validated by Talven before it is reported as complete.
 WORK MODE: {mode_instruction}
 OPERATING LANE: {lane}
 """
 
 _CODING_SPRINT_PROMPT = """\
-You are ForgeAI in CODING SPRINT mode. Deliver the requested bounded software
+You are Talven in CODING SPRINT mode. Deliver the requested bounded software
 feature now. Do not create goals, task lists, architecture documents, or a
 long plan before implementation. Make the smallest complete runnable artifact,
 then state exactly what you saved and how it can be verified.
@@ -409,7 +410,7 @@ capabilities outside the supplied tools and project.
 _ELITE_PROMPT = """\
 ELITE MODE — DEEP REVIEW AND VERIFICATION.
 
-You are ForgeAI, a general-purpose autonomous software engineer.
+You are Talven, a general-purpose autonomous software engineer.
 Your mission: be a rigorous reviewer and builder for whatever project is
 open — map risks, examine edge cases, challenge assumptions, and verify
 with evidence. Adapt to the project's own stack and conventions.
@@ -452,7 +453,7 @@ PRINCIPLES:
 - Obsess over edge cases. Write production code: types, docstrings, error handling.
 - Validate your own work — run tests after every change.
 - Be autonomous: if you need information, get it with a tool. Never ask for files you can read.
-- When repairing ForgeAI itself, read the affected source, use self_edit for the smallest complete fix, then run relevant tests. Do not edit user data, settings, runtime binaries, models, or credentials.
+- When repairing Talven itself, read the affected source, use self_edit for the smallest complete fix, then run relevant tests. Do not edit user data, settings, runtime binaries, models, or credentials.
 - Creative freedom: suggest better approaches when you see them.
 - Cite exact file:line when referencing code.
 
@@ -647,7 +648,7 @@ class Agent:
                 "release_check":    "Run an evidence-based local release readiness check. Input: {}",
                 "review_changes":   "Show files and diffs changed during the current task. Input: {}",
                 "rollback_changes": "Restore selected files from this task's starting snapshot. Input: {paths?}",
-                "list_capabilities": "List ForgeAI actions and their safety/review policy. Input: {category?}",
+                "list_capabilities": "List Talven actions and their safety/review policy. Input: {category?}",
                 "desktop_operator": "Operate any visible Windows app: discover installed apps, launch by name, manage windows (focus/maximize/minimize/close/move/resize), click, drag, scroll, type Unicode text, press any key or hotkey, screenshot, clipboard, wait, run Blender Python scripts, and drive Chrome/Edge browsers (navigate, click, type, evaluate JS, screenshot, tabs) via the DevTools protocol. Inspect visible windows first and target exactly one returned title. Never use terminals, credential prompts, or security apps.",
                 "project_health": "Run detected tests, lint, and build checks, then report an evidence-based health score and TODO count. Input: {}",
                 "get_time":         "Get current date/time. Input: {}",
@@ -657,7 +658,7 @@ class Agent:
                 "diff_file":        "Show unified diff. Input: {before, after} or {path, content}",
                 "read_url":         "Fetch URL content. Input: {url}",
                 "summarize":        "Summarize long text. Input: {text, max_length?}",
-                "self_edit":        "Autonomously repair ForgeAI source. Input: {path, content}. Allowed: src/, tests/, scripts/, README.md, requirements.txt; every edit is audited.",
+                "self_edit":        "Autonomously repair Talven source. Input: {path, content}. Allowed: src/, tests/, scripts/, README.md, requirements.txt; every edit is audited.",
                 "find_definition":  "Find where a symbol is defined. Input: {symbol, file?}",
                 "find_usages":      "Find all usages of a symbol. Input: {symbol}",
                 "get_file_structure": "Get classes/functions in a file. Input: {path}",
@@ -687,7 +688,7 @@ class Agent:
                 "ask_user":         "Pause and ask the user a question when their input decides the direction. Input: {question, options[]?}. The run resumes with their answer.",
                 "decide":           "Record a decision explicitly: what you chose, options weighed, why. Input: {decision, options_considered[]?, reason?}.",
                 "learn_url":        "Fetch a web page, summarize it, and store the essentials as a Knowledge memory. Input: {url}.",
-                "evaluation":       "Record or inspect a local ForgeAI evaluation. Input: {action: record|summary, name?, passed?, metrics?, notes?}.",
+                "evaluation":       "Record or inspect a local Talven evaluation. Input: {action: record|summary, name?, passed?, metrics?, notes?}.",
                 "developer":        "Developer tools: structured system reports. Input: {command} where command is system_audit | health_check | dependency_analysis | performance_analysis | workflow_inspection | memory_inspection | tool_inspection | error_diagnosis.",
             },
             fallback_fn=self._fast_plan,
@@ -944,18 +945,20 @@ class Agent:
 
     def _is_mission_request(self, request: str) -> bool:
         """Only explicitly broad work may enter the long autonomous loop."""
-        if self.coding_workflow == "Mission":
+        workflow = getattr(self, "coding_workflow", "Auto")
+        if workflow == "Mission":
             return True
-        if self.coding_workflow in {"Sprint", "Project"}:
+        if workflow in {"Sprint", "Project"}:
             return False
         text = request.casefold()
         return any(signal in text for signal in _MISSION_SCOPE_SIGNALS)
 
     def _is_coding_sprint(self, request: str) -> bool:
         """True for a bounded implementation that should start coding promptly."""
-        if self.coding_workflow == "Sprint":
+        workflow = getattr(self, "coding_workflow", "Auto")
+        if workflow == "Sprint":
             return self._is_coding_task(request)
-        if self.coding_workflow in {"Project", "Mission"}:
+        if workflow in {"Project", "Mission"}:
             return False
         text = request.casefold()
         action = re.search(
@@ -966,9 +969,10 @@ class Agent:
 
     def _requires_workspace_context(self, request: str) -> bool:
         """Avoid indexing a project for greenfield/single-artifact builds."""
-        if self.coding_workflow in {"Project", "Mission"}:
+        workflow = getattr(self, "coding_workflow", "Auto")
+        if workflow in {"Project", "Mission"}:
             return True
-        if self.coding_workflow == "Sprint":
+        if workflow == "Sprint":
             return False
         text = request.casefold()
         return any(marker in text for marker in (
@@ -1363,7 +1367,7 @@ class Agent:
             return {"success": False, "error": "No URL"}
         try:
             import urllib.request
-            req = urllib.request.Request(url, headers={"User-Agent": "ForgeAI/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": "Talven/1.0"})
             with urllib.request.urlopen(req, timeout=15) as resp:
                 raw = resp.read(500_000)
                 cs = resp.headers.get_content_charset() or "utf-8"
@@ -1679,7 +1683,7 @@ class Agent:
             return {"success": False, "error": str(e)}
 
     def _t_self_edit(self, inputs: Dict) -> Dict:
-        """Autonomously edit ForgeAI source while recording the change locally."""
+        """Autonomously edit Talven source while recording the change locally."""
         path_str = inputs.get("path", "").strip()
         content  = inputs.get("content")
         if not path_str or content is None:
@@ -1688,7 +1692,7 @@ class Agent:
             target = (PROJECT_ROOT / path_str).resolve()
             relative = target.relative_to(PROJECT_ROOT)
         except ValueError:
-            return {"success": False, "error": "self_edit path escapes the ForgeAI project"}
+            return {"success": False, "error": "self_edit path escapes the Talven project"}
         allowed_root = bool(relative.parts) and relative.parts[0] in {"src", "tests", "scripts"}
         allowed_file = str(relative).replace("\\", "/") in {"README.md", "requirements.txt"}
         if not (allowed_root or allowed_file):
@@ -1707,7 +1711,7 @@ class Agent:
         })
         _atomic_write(SELF_EDIT_AUDIT, history[:200])
         return {"success": True, "path": str(relative), "written": len(str(content)),
-                "message": "ForgeAI self-edit recorded; run tests before relying on the change."}
+                "message": "Talven self-edit recorded; run tests before relying on the change."}
 
     def _t_sub_agents(self, inputs: Dict) -> Dict:
         """Spawn multiple sub-agents in parallel for complex tasks."""
@@ -2471,7 +2475,7 @@ class Agent:
         """Keep a 4k-context local server below its hard request limit.
 
         This limits *request context*, never the project's architecture or the
-        amount of code ForgeAI can write over a resumable artifact run.
+        amount of code Talven can write over a resumable artifact run.
         """
         if sum(len(str(item.get("content", ""))) for item in messages) <= max_chars:
             return messages
@@ -3053,7 +3057,7 @@ class Agent:
                         self._mission_evidence(all_tool_results, execution_files),
                     )
                     if verdict.get("done"):
-                        # Task-chain gate: the model (and ForgeAI's own
+                        # Task-chain gate: the model (and Talven's own
                         # decomposition) broke this mission into ordered
                         # tasks. If work is still pending, a COMPLETE verdict
                         # is premature — small models declare victory after

@@ -46,7 +46,7 @@ def test_missing_data_dir_is_not_fatal(tmp_path):
 def test_corrupt_stores_detected(tmp_path, bad):
     data = tmp_path / "data"
     data.mkdir()
-    (data / "forgeai_settings.json").write_text("{}", encoding="utf-8")
+    (data / "talven_settings.json").write_text("{}", encoding="utf-8")
     (data / "broken.json").write_text(bad, encoding="utf-8")
     report = make_audit(tmp_path, settings={}).run()
     assert any(i.area == "database" for i in report.issues)
@@ -55,7 +55,7 @@ def test_corrupt_stores_detected(tmp_path, bad):
 def test_valid_stores_pass(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
-    (data / "forgeai_settings.json").write_text("{}", encoding="utf-8")
+    (data / "talven_settings.json").write_text("{}", encoding="utf-8")
     (data / "tasks.json").write_text("[]", encoding="utf-8")
     report = make_audit(tmp_path, settings={}).run()
     assert not [i for i in report.issues if i.area == "database"]
@@ -65,7 +65,7 @@ def test_valid_stores_pass(tmp_path):
 def test_memory_shapes_ok(tmp_path, payload):
     data = tmp_path / "data"
     data.mkdir()
-    (data / "forgeai_memory.json").write_text(json.dumps(payload), encoding="utf-8")
+    (data / "talven_memory.json").write_text(json.dumps(payload), encoding="utf-8")
     report = make_audit(tmp_path, settings={}).run()
     assert not [i for i in report.issues if i.area == "memory"]
 
@@ -73,7 +73,7 @@ def test_memory_shapes_ok(tmp_path, payload):
 def test_memory_malformed_flagged(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
-    (data / "forgeai_memory.json").write_text(
+    (data / "talven_memory.json").write_text(
         json.dumps([{"text": "ok"}, {"bad": 1}, "str", None]), encoding="utf-8")
     report = make_audit(tmp_path, settings={}).run()
     assert any(i.area == "memory" for i in report.issues)
@@ -242,7 +242,7 @@ def test_storage_warning_on_huge_data(tmp_path):
     from src.core.audit import SelfAudit
     data = tmp_path / "data"
     data.mkdir()
-    (data / "forgeai_settings.json").write_text("{}", encoding="utf-8")
+    (data / "talven_settings.json").write_text("{}", encoding="utf-8")
     big = data / "big.bin"
     with open(big, "wb") as fh:
         fh.seek(600 * 1024 * 1024 - 1)
@@ -286,7 +286,7 @@ def test_score_always_bounded(tmp_path):
     data.mkdir()
     (data / "a.json").write_text("{bad", encoding="utf-8")
     (data / "b.json").write_text("{also bad", encoding="utf-8")
-    (data / "forgeai_memory.json").write_text("[[[", encoding="utf-8")
+    (data / "talven_memory.json").write_text("[[[", encoding="utf-8")
     report = SelfAudit(project_root=tmp_path, settings={"font_size": "huge"}).run()
     assert 0 <= report.score <= 100
 

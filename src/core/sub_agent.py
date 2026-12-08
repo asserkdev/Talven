@@ -1,5 +1,5 @@
 """
-ForgeAI Sub-Agent System
+Talven Sub-Agent System
 
 A SubAgent runs a focused, single-purpose task with its own context window
 and tool access. The main Agent can spawn multiple SubAgents in parallel

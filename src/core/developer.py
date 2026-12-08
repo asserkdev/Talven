@@ -1,5 +1,5 @@
 """
-ForgeAI developer mode: structured system reports from chat or UI.
+Talven developer mode: structured system reports from chat or UI.
 
 Commands:
 - system_audit        full self-audit (score, issues, recommendations)
@@ -150,7 +150,7 @@ class DeveloperConsole:
         path = Path(self.ctx.get("memory_file", ""))
         if not path.name:
             from src.core import audit as audit_mod
-            path = audit_mod.DATA_DIR / "forgeai_memory.json"
+            path = audit_mod.DATA_DIR / "talven_memory.json"
         try:
             entries = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
         except Exception:
@@ -207,7 +207,7 @@ class DeveloperConsole:
 
         def check_memory() -> tuple:
             from src.core.audit import DATA_DIR
-            mem = DATA_DIR / "forgeai_memory.json"
+            mem = DATA_DIR / "talven_memory.json"
             if not mem.exists():
                 return True, "no memory yet (fresh start)"
             try:

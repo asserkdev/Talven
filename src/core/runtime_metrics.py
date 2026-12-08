@@ -1,4 +1,4 @@
-"""Small, dependency-free runtime telemetry for the ForgeAI desktop process."""
+"""Small, dependency-free runtime telemetry for the Talven desktop process."""
 from __future__ import annotations
 
 import os
@@ -62,7 +62,7 @@ def process_metrics() -> Dict[str, Any]:
         "pid": os.getpid(),
         "rss_bytes": rss,
         "rss_mib": round(rss / (1024 * 1024), 1) if rss else 0.0,
-        "scope": "ForgeAI desktop process",
+        "scope": "Talven desktop process",
     }
 
 
@@ -78,7 +78,7 @@ def local_model_server_metrics() -> Dict[str, Any]:
     if sys.platform != "win32":
         return result
     try:
-        # ForgeAI is launched with pythonw.exe.  A plain subprocess call from
+        # Talven is launched with pythonw.exe.  A plain subprocess call from
         # that GUI process can briefly create a visible console every time the
         # telemetry refreshes.  The RAM read is background-only, so explicitly
         # suppress a window on Windows.

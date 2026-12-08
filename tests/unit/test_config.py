@@ -1,5 +1,5 @@
 """
-Unit tests for ForgeAI configuration.
+Unit tests for Talven configuration.
 """
 import json
 import sys
@@ -24,7 +24,7 @@ def test_load_config_returns_dict(tmp_path):
 def test_load_config_uses_file_values(tmp_path):
     from src.utils.config import load_config
 
-    config_file = tmp_path / "forgeai.json"
+    config_file = tmp_path / "talven.json"
     config_file.write_text(
         json.dumps({"server_port": 9999, "max_tokens": 512}),
         encoding="utf-8",
@@ -48,12 +48,12 @@ def test_load_config_malformed_file_uses_defaults(tmp_path):
     assert "database_path" in result
 
 
-def test_forgeai_config_dataclass_defaults():
-    from src.utils.config import ForgeAIConfig
+def test_talven_config_dataclass_defaults():
+    from src.utils.config import TalvenConfig
 
-    config = ForgeAIConfig()
+    config = TalvenConfig()
     assert config.server_host == "127.0.0.1"
-    assert config.server_port == 8080
+    assert config.server_port == 8081
     # The desktop default deliberately favors a responsive local first token
     # over an unnecessarily large context window on typical machines.
     assert config.context_size == 2048
@@ -61,22 +61,22 @@ def test_forgeai_config_dataclass_defaults():
     assert config.coding_workflow == "Auto"
 
 
-def test_forgeai_config_save_and_load(tmp_path):
-    from src.utils.config import ForgeAIConfig
+def test_talven_config_save_and_load(tmp_path):
+    from src.utils.config import TalvenConfig
 
     path = tmp_path / "config.json"
-    config = ForgeAIConfig(server_port=7777)
+    config = TalvenConfig(server_port=7777)
     config.save(path)
 
-    loaded = ForgeAIConfig.load(path)
+    loaded = TalvenConfig.load(path)
     assert loaded.server_port == 7777
 
 
-def test_forgeai_config_invalid_file_uses_defaults(tmp_path):
-    from src.utils.config import ForgeAIConfig
+def test_talven_config_invalid_file_uses_defaults(tmp_path):
+    from src.utils.config import TalvenConfig
 
     path = tmp_path / "bad.json"
     path.write_text("!!!!", encoding="utf-8")
 
-    config = ForgeAIConfig.load(path)
-    assert config.server_port == 8080
+    config = TalvenConfig.load(path)
+    assert config.server_port == 8081

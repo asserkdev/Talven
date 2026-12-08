@@ -1,5 +1,5 @@
 """
-Integration tests for ForgeAI search and indexing.
+Integration tests for Talven search and indexing.
 """
 import sys
 import os
@@ -17,11 +17,11 @@ def test_text_search_finds_match(tmp_path):
     from src.search.text_search import text_search
 
     (tmp_path / "main.py").write_text(
-        "def hello():\n    print('ForgeAI')",
+        "def hello():\n    print('Talven')",
         encoding="utf-8",
     )
 
-    results = text_search(str(tmp_path), "ForgeAI")
+    results = text_search(str(tmp_path), "Talven")
 
     assert any("main.py" in r["path"] for r in results)
 

@@ -1,5 +1,5 @@
 """
-Unit tests for ForgeAI tools.
+Unit tests for Talven tools.
 """
 import sys
 import os

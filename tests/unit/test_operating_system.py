@@ -1,4 +1,4 @@
-"""Regression coverage for ForgeAI's deterministic operating contract."""
+"""Regression coverage for Talven's deterministic operating contract."""
 from src.core.operating_system import OperatingSystem, evidence_summary
 from src.core.evaluation_lab import EvaluationStore, default_scenarios
 from src.core.runtime_metrics import local_model_server_metrics, process_metrics
@@ -49,7 +49,7 @@ def test_model_profiles_have_safe_defaults():
 def test_runtime_metrics_are_safe_without_optional_dependencies():
     desktop = process_metrics()
     server = local_model_server_metrics()
-    assert desktop["scope"] == "ForgeAI desktop process"
+    assert desktop["scope"] == "Talven desktop process"
     assert desktop["rss_mib"] >= 0
     assert server["scope"] == "local llama.cpp server"
     assert server["rss_mib"] >= 0

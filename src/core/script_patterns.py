@@ -1,5 +1,5 @@
 """
-ForgeAI Python integration: first-class automation via reusable patterns.
+Talven Python integration: first-class automation via reusable patterns.
 
 Python is the agent's universal tool: it generates scripts, executes
 them through the terminal tool, validates their outputs, and stores

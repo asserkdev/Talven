@@ -1,5 +1,5 @@
 """
-ForgeAI task decomposition: break large goals into smaller verifiable goals.
+Talven task decomposition: break large goals into smaller verifiable goals.
 
     Large Goal → Subtask A, B, C (+ dependencies) → Validation → Completion
 

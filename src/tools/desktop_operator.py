@@ -169,7 +169,7 @@ class DesktopOperatorTool:
         if not target:
             return None, {"success": False, "error": "Choose exactly one visible window title from list_windows first."}
         if self._blocked(target["title"]):
-            return None, {"success": False, "error": "ForgeAI will not automate terminal, credential, or security windows."}
+            return None, {"success": False, "error": "Talven will not automate terminal, credential, or security windows."}
         return target, None
 
     def _activate(self, window: Dict[str, Any]) -> bool:
@@ -443,7 +443,7 @@ class DesktopOperatorTool:
         code = str(inputs.get("code", ""))
         script_path = str(inputs.get("script_path", "")).strip()
         if code and not script_path:
-            tmp = Path(tempfile.mkdtemp(prefix="forgeai_blender_")) / "forgeai_script.py"
+            tmp = Path(tempfile.mkdtemp(prefix="talven_blender_")) / "talven_script.py"
             tmp.write_text(code, encoding="utf-8")
             script_path = str(tmp)
         if not script_path or not Path(script_path).is_file():
@@ -510,7 +510,7 @@ class DesktopOperatorTool:
         exe = self._find_browser(browser)
         if not exe:
             return {"success": False, "error": f"{browser} executable not found. Install it or pass a browser the operator can locate."}
-        user_data = tempfile.mkdtemp(prefix="forgeai_cdp_")
+        user_data = tempfile.mkdtemp(prefix="talven_cdp_")
         command = [
             exe,
             f"--remote-debugging-port={port}",
@@ -549,13 +549,13 @@ class DesktopOperatorTool:
 
     @staticmethod
     def _prune_stale_profiles() -> None:
-        """Remove forgeai_cdp_* profile dirs older than 24h so repeated
+        """Remove talven_cdp_* profile dirs older than 24h so repeated
         launches do not accumulate temp profiles forever."""
         try:
             import shutil as _shutil
             tmp = Path(tempfile.gettempdir())
             cutoff = time.time() - 24 * 3600
-            for entry in tmp.glob("forgeai_cdp_*"):
+            for entry in tmp.glob("talven_cdp_*"):
                 try:
                     if entry.is_dir() and entry.stat().st_mtime < cutoff:
                         _shutil.rmtree(entry, ignore_errors=True)
@@ -605,7 +605,7 @@ class DesktopOperatorTool:
                 if path.suffix.lower() not in {".exe", ".lnk", ".bat", ".cmd", ".url"} or not path.is_file():
                     return {"success": False, "error": "Launch requires an existing .exe/.lnk/.bat path."}
                 if self._blocked(path.name):
-                    return {"success": False, "error": "ForgeAI will not automate terminal or security applications."}
+                    return {"success": False, "error": "Talven will not automate terminal or security applications."}
                 try:
                     os.startfile(str(path))
                     return {"success": True, "message": f"Launched {path.name}."}
@@ -616,7 +616,7 @@ class DesktopOperatorTool:
                 if not app:
                     return {"success": False, "error": f"No installed app matches '{name}'. Call list_apps with a query first."}
                 if self._blocked(app["name"]):
-                    return {"success": False, "error": "ForgeAI will not automate terminal or security applications."}
+                    return {"success": False, "error": "Talven will not automate terminal or security applications."}
                 try:
                     os.startfile(app["path"])
                     return {"success": True, "message": f"Launched {app['name']}.", "app": app}
@@ -707,7 +707,7 @@ class DesktopOperatorTool:
             if target is None:
                 return {"success": False, "error": "No foreground window found."}
             if self._blocked(target["title"]):
-                return {"success": False, "error": "ForgeAI will not capture terminal, credential, or security windows."}
+                return {"success": False, "error": "Talven will not capture terminal, credential, or security windows."}
             error = None
         else:
             target, error = self._require_target(title)

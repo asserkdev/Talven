@@ -1,5 +1,5 @@
 """
-ForgeAI workflow engine: store successful workflows, reuse them, chain them.
+Talven workflow engine: store successful workflows, reuse them, chain them.
 
 A workflow is a reusable tool chain: an ordered list of tool steps that
 solved a class of request before. After a successful run the agent

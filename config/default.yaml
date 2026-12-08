@@ -1,5 +1,5 @@
 ﻿project_path: "data/projects"
-database_path: "data/forgeai.db"
+database_path: "data/talven.db"
 
 llm_provider: "local"
 

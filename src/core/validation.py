@@ -1,5 +1,5 @@
 """
-ForgeAI validation layer: verify before marking complete.
+Talven validation layer: verify before marking complete.
 
 Never assume task success. Every completion claim is checked:
 - Expected output files exist under the project.

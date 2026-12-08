@@ -1,5 +1,5 @@
 """
-ForgeAI File Watcher
+Talven File Watcher
 
 Background thread that polls the project directory for file changes.
 When a file is modified, added, or deleted, calls on_change(filepath).
@@ -16,7 +16,7 @@ from typing import Callable, Dict, Set
 EXCLUDED_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", ".pytest_cache",
     ".mypy_cache", ".ruff_cache", ".venv", "venv", "env",
-    "node_modules", "runtime", "models", ".forgeai",
+    "node_modules", "runtime", "models", ".talven",
 }
 
 # Hidden directories with no business containing watched source.

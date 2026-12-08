@@ -1,0 +1,483 @@
+//! Talven's small, local-only engine contract.
+//!
+//! The Python desktop client can use this process without embedding Rust or
+//! opening a network port.  Requests and events are JSON Lines over standard
+//! input/output, which keeps the first runtime boundary easy to audit and
+//! portable to a future desktop UI.
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub const ENGINE_NAME: &str = "talven-engine";
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelRole {
+    Coding,
+    Reasoning,
+    Vision,
+    ImageGeneration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelState {
+    Stopped,
+    Loading,
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelRecord {
+    pub id: String,
+    pub label: String,
+    pub role: ModelRole,
+    pub state: ModelState,
+    pub endpoint: Option<String>,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    pub model_ref: Option<String>,
+    pub estimated_ram_mib: u32,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineState {
+    pub product: String,
+    pub engine: String,
+    pub version: String,
+    pub models: Vec<ModelRecord>,
+}
+
+impl Default for EngineState {
+    fn default() -> Self {
+        Self {
+            product: "Talven".to_owned(),
+            engine: ENGINE_NAME.to_owned(),
+            version: ENGINE_VERSION.to_owned(),
+            models: vec![
+                ModelRecord {
+                    id: "coding".to_owned(),
+                    label: "Qwen2.5-Coder 7B".to_owned(),
+                    role: ModelRole::Coding,
+                    state: ModelState::Stopped,
+                    // Talven deliberately uses a new port.  The former app's
+                    // server (often on 8080) is never adopted or terminated.
+                    endpoint: Some("http://127.0.0.1:8081".to_owned()),
+                    pid: None,
+                    model_ref: Some("Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:q5_k_m".to_owned()),
+                    estimated_ram_mib: 7_500,
+                    detail: "Recommended default coding model; not installed yet".to_owned(),
+                },
+                ModelRecord {
+                    id: "reasoning".to_owned(),
+                    label: "Phi-4 14B".to_owned(),
+                    role: ModelRole::Reasoning,
+                    state: ModelState::Stopped,
+                    endpoint: Some("http://127.0.0.1:8082".to_owned()),
+                    pid: None,
+                    model_ref: Some("microsoft/phi-4 (GGUF Q4 required)".to_owned()),
+                    estimated_ram_mib: 14_000,
+                    detail: "Manual adviser only; not installed yet".to_owned(),
+                },
+                ModelRecord {
+                    id: "vision".to_owned(),
+                    label: "Moondream Vision".to_owned(),
+                    role: ModelRole::Vision,
+                    state: ModelState::Stopped,
+                    endpoint: Some("http://127.0.0.1:18420".to_owned()),
+                    pid: None,
+                    model_ref: Some("Moondream 1.4B GGUF".to_owned()),
+                    estimated_ram_mib: 1_600,
+                    detail: "Attachment-only local vision companion".to_owned(),
+                },
+                ModelRecord {
+                    id: "image_generation".to_owned(),
+                    label: "Local image generation".to_owned(),
+                    role: ModelRole::ImageGeneration,
+                    state: ModelState::Stopped,
+                    endpoint: None,
+                    pid: None,
+                    model_ref: None,
+                    estimated_ram_mib: 0,
+                    detail: "No compatible local image generator is configured".to_owned(),
+                },
+            ],
+        }
+    }
+}
+
+impl EngineState {
+    pub fn load_or_default(path: &Path) -> Self {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|content| serde_json::from_str::<Self>(&content).ok())
+            .filter(|state| state.product == "Talven")
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| "Catalog has no parent folder".to_owned())?;
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        let data = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
+        fs::write(path, data).map_err(|error| error.to_string())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Request {
+    pub id: Option<String>,
+    pub action: String,
+    pub models: Option<Vec<ModelRecord>>,
+    pub model_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Response {
+    pub id: Option<String>,
+    pub ok: bool,
+    pub event: &'static str,
+    pub state: Option<EngineState>,
+    pub error: Option<String>,
+}
+
+pub fn handle_request(state: &mut EngineState, request: Request) -> Response {
+    match request.action.as_str() {
+        "health" | "status" | "models" => Response {
+            id: request.id,
+            ok: true,
+            event: "engine_status",
+            state: Some(state.clone()),
+            error: None,
+        },
+        "replace_models" => match request.models {
+            Some(models) => {
+                state.models = models;
+                Response {
+                    id: request.id,
+                    ok: true,
+                    event: "models_updated",
+                    state: Some(state.clone()),
+                    error: None,
+                }
+            }
+            None => Response {
+                id: request.id,
+                ok: false,
+                event: "engine_error",
+                state: None,
+                error: Some("replace_models requires a models array".to_owned()),
+            },
+        },
+        "start_model" => match request.model_id {
+            Some(id) => start_model(state, request.id, &id),
+            None => engine_error(request.id, "start_model requires model_id"),
+        },
+        "stop_model" => match request.model_id {
+            Some(id) => stop_model(state, request.id, &id),
+            None => engine_error(request.id, "stop_model requires model_id"),
+        },
+        "refresh_model_health" => {
+            refresh_model_health(state);
+            Response {
+                id: request.id,
+                ok: true,
+                event: "model_health_updated",
+                state: Some(state.clone()),
+                error: None,
+            }
+        }
+        _ => Response {
+            id: request.id,
+            ok: false,
+            event: "engine_error",
+            state: None,
+            error: Some(format!("Unknown Talven engine action: {}", request.action)),
+        },
+    }
+}
+
+fn engine_error(id: Option<String>, message: impl Into<String>) -> Response {
+    Response {
+        id,
+        ok: false,
+        event: "engine_error",
+        state: None,
+        error: Some(message.into()),
+    }
+}
+
+/// Returns whether a local llama-compatible endpoint has accepted a TCP connection.
+/// It purposefully does not call a cloud service or upload any prompt content.
+fn endpoint_ready(endpoint: &str) -> bool {
+    let address = endpoint
+        .strip_prefix("http://")
+        .or_else(|| endpoint.strip_prefix("https://"))
+        .and_then(|value| value.split('/').next())
+        .filter(|value| value.contains(':'));
+    let Some(address) = address else {
+        return false;
+    };
+    let timeout = Duration::from_millis(400);
+    match address
+        .parse()
+        .ok()
+        .and_then(|address| TcpStream::connect_timeout(&address, timeout).ok())
+    {
+        Some(mut stream) => {
+            let _ = stream.set_read_timeout(Some(timeout));
+            let _ = stream.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n");
+            let mut response = [0_u8; 24];
+            let _ = stream.read(&mut response);
+            let _ = stream.shutdown(Shutdown::Both);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Starts only language-model roles that Talven owns.  The process is launched
+/// detached from the short-lived JSON-lines request process and its PID is saved
+/// in the catalog, enabling later stop/health actions without touching unrelated
+/// processes.
+fn start_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> Response {
+    let Some(index) = state.models.iter().position(|model| model.id == model_id) else {
+        return engine_error(id, "Unknown Talven model role");
+    };
+    let model = &state.models[index];
+    if !matches!(model.role, ModelRole::Coding | ModelRole::Reasoning) {
+        return engine_error(
+            id,
+            "This model role is configured externally and cannot be started by Talven yet",
+        );
+    }
+    if model.endpoint.as_deref().is_some_and(endpoint_ready) {
+        state.models[index].state = ModelState::Ready;
+        state.models[index].detail = "Its local endpoint is already accepting requests.".to_owned();
+        return Response {
+            id,
+            ok: true,
+            event: "model_already_ready",
+            state: Some(state.clone()),
+            error: None,
+        };
+    }
+    if state.models[index].pid.is_some() {
+        state.models[index].state = ModelState::Loading;
+        state.models[index].detail =
+            "Talven is still waiting for this model's local endpoint.".to_owned();
+        return Response {
+            id,
+            ok: true,
+            event: "model_start_pending",
+            state: Some(state.clone()),
+            error: None,
+        };
+    }
+    let Some(model_ref) = state.models[index]
+        .model_ref
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return engine_error(
+            id,
+            "Choose a GGUF repository or local model path before starting this role",
+        );
+    };
+    let Some(endpoint) = state.models[index].endpoint.clone() else {
+        return engine_error(id, "Configure a local endpoint before starting this role");
+    };
+    let Some(port) = endpoint
+        .rsplit(':')
+        .next()
+        .and_then(|value| value.parse::<u16>().ok())
+    else {
+        return engine_error(id, "The model endpoint must include a valid port");
+    };
+    let server = std::env::current_dir()
+        .unwrap_or_else(|_| ".".into())
+        .join("runtime")
+        .join("llama")
+        .join("llama-server.exe");
+    if !server.is_file() {
+        return engine_error(
+            id,
+            "Talven's local llama runtime is missing. Reinstall the runtime before starting a model.",
+        );
+    }
+    let mut command = Command::new(server);
+    command.args([
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &port.to_string(),
+        "--ctx-size",
+        "4096",
+        "--threads",
+        "8",
+        "--log-verbosity",
+        "2",
+    ]);
+    if model_ref.to_ascii_lowercase().ends_with(".gguf") || Path::new(&model_ref).is_file() {
+        command.args(["-m", &model_ref]);
+    } else {
+        command.args(["--hf-repo", &model_ref]);
+    }
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    match command.spawn() {
+        Ok(child) => {
+            state.models[index].pid = Some(child.id());
+            state.models[index].state = ModelState::Loading;
+            state.models[index].detail = format!(
+                "Talven started the local model process (PID {}). Downloading or loading can take several minutes on first use.",
+                child.id()
+            );
+            Response {
+                id,
+                ok: true,
+                event: "model_started",
+                state: Some(state.clone()),
+                error: None,
+            }
+        }
+        Err(error) => {
+            state.models[index].state = ModelState::Failed;
+            state.models[index].detail =
+                format!("Talven could not start the local model process: {error}");
+            Response {
+                id,
+                ok: false,
+                event: "engine_error",
+                state: Some(state.clone()),
+                error: Some(error.to_string()),
+            }
+        }
+    }
+}
+
+fn stop_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> Response {
+    let Some(index) = state.models.iter().position(|model| model.id == model_id) else {
+        return engine_error(id, "Unknown Talven model role");
+    };
+    if let Some(pid) = state.models[index].pid {
+        let result = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .output();
+        if let Err(error) = result {
+            return engine_error(
+                id,
+                format!("Talven could not stop its recorded model process: {error}"),
+            );
+        }
+    }
+    state.models[index].pid = None;
+    state.models[index].state = ModelState::Stopped;
+    state.models[index].detail =
+        "Stopped by Talven. Its model files remain available for the next start.".to_owned();
+    Response {
+        id,
+        ok: true,
+        event: "model_stopped",
+        state: Some(state.clone()),
+        error: None,
+    }
+}
+
+pub fn refresh_model_health(state: &mut EngineState) {
+    for model in &mut state.models {
+        if model.endpoint.as_deref().is_some_and(endpoint_ready) {
+            model.state = ModelState::Ready;
+            model.detail = "Its local endpoint is accepting requests.".to_owned();
+        } else if model.pid.is_some() {
+            model.state = ModelState::Loading;
+            model.detail = "Talven is waiting for the local endpoint; the first download/load can take several minutes.".to_owned();
+        } else if matches!(model.state, ModelState::Ready | ModelState::Loading) {
+            model.state = ModelState::Stopped;
+            model.detail = "Local endpoint is not running.".to_owned();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_engine_exposes_all_model_roles() {
+        let state = EngineState::default();
+        assert_eq!(state.product, "Talven");
+        assert_eq!(state.models.len(), 4);
+        assert!(
+            state
+                .models
+                .iter()
+                .any(|model| model.role == ModelRole::Coding)
+        );
+        assert!(
+            state
+                .models
+                .iter()
+                .any(|model| model.role == ModelRole::Vision)
+        );
+    }
+
+    #[test]
+    fn status_keeps_engine_local_and_structured() {
+        let mut state = EngineState::default();
+        let response = handle_request(
+            &mut state,
+            Request {
+                id: Some("one".to_owned()),
+                action: "status".to_owned(),
+                models: None,
+                model_id: None,
+            },
+        );
+        assert!(response.ok);
+        assert_eq!(response.event, "engine_status");
+        assert_eq!(response.state.expect("state").engine, ENGINE_NAME);
+    }
+
+    #[test]
+    fn model_updates_require_a_complete_models_array() {
+        let mut state = EngineState::default();
+        let response = handle_request(
+            &mut state,
+            Request {
+                id: None,
+                action: "replace_models".to_owned(),
+                models: None,
+                model_id: None,
+            },
+        );
+        assert!(!response.ok);
+        assert!(response.error.expect("error").contains("models array"));
+    }
+
+    #[test]
+    fn catalog_round_trip_preserves_model_policy() {
+        let path = std::env::temp_dir().join(format!("talven-models-{}.json", std::process::id()));
+        let state = EngineState::default();
+        state.save(&path).expect("save catalog");
+        let loaded = EngineState::load_or_default(&path);
+        assert_eq!(loaded.models[0].label, "Qwen2.5-Coder 7B");
+        assert_eq!(loaded.models[0].estimated_ram_mib, 7_500);
+        let _ = fs::remove_file(path);
+    }
+}

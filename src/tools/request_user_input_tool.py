@@ -1,4 +1,4 @@
-"""ForgeAI request user input tool."""
+"""Talven request user input tool."""
 
 from __future__ import annotations
 

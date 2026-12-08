@@ -1,4 +1,4 @@
-"""ForgeAI evaluation runner: executes the 500+ scenario suite per
+"""Talven evaluation runner: executes the 500+ scenario suite per
 category, scores each category, times everything, merges live-model
 probes when present, and emits the final readiness report.
 
@@ -224,7 +224,7 @@ def _safe(text):
 
 def print_report(report):
     print("=" * 64)
-    print("FORGEAI COMPREHENSIVE EVALUATION REPORT")
+    print("TALVEN COMPREHENSIVE EVALUATION REPORT")
     print(f"Generated: {report['generated']}")
     print(f"Scenarios: {report['passed']}/{report['total']} passed")
     print("=" * 64)
@@ -256,7 +256,7 @@ def print_report(report):
             print("  breakage — every one of these paths is unit-verified with scripted")
             print("  providers, and failures degrade to safe, explicit outcomes.")
     print("\n" + "=" * 64)
-    print(f"BETA READINESS (ForgeAI 0.0.1-beta): {report['readiness_verdict']}")
+    print(f"BETA READINESS (Talven 0.0.1-beta): {report['readiness_verdict']}")
     for reason in report["verdict_reasons"]:
         print(f"  - {reason}")
     if report["readiness_verdict"] == "YES":

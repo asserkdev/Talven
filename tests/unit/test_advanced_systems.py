@@ -1,5 +1,5 @@
 """
-Tests for new ForgeAI systems:
+Tests for new Talven systems:
 - Sub-agent spawner
 - LLM tool selector
 - Working memory

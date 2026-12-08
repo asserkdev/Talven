@@ -1,4 +1,4 @@
-"""Small, local-first evaluation store for repeatable ForgeAI checks."""
+"""Small, local-first evaluation store for repeatable Talven checks."""
 from __future__ import annotations
 
 import json
@@ -21,9 +21,9 @@ DEFAULT_SCENARIOS: List[Dict[str, Any]] = [
         "id": "identity",
         "name": "Grounded identity",
         "request": "Who are you?",
-        "must_contain": "ForgeAI",
+        "must_contain": "Talven",
         "expected_tool": "",
-        "description": "Checks that ForgeAI identifies itself without role-playing a person.",
+        "description": "Checks that Talven identifies itself without role-playing a person.",
     },
     {
         "id": "file_route",

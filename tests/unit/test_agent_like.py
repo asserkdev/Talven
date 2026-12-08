@@ -25,7 +25,7 @@ def make_agent(work_mode="Build", **kwargs):
     provider.chat.return_value = "ok"
     provider.stream_chat.return_value = iter(())
     provider.is_simple_request.return_value = False
-    return Agent(provider, "forgeai",
+    return Agent(provider, "talven",
                  project_path=str(kwargs.pop("project_path", ".")),
                  mode="developer", work_mode=work_mode, **kwargs)
 
@@ -96,7 +96,7 @@ def test_run_stream_returns_question_payload(tmp_path):
     provider.chat.return_value = "x"
     provider.stream_chat.return_value = iter(())
     provider.is_simple_request.return_value = True
-    agent = Agent(provider, "forgeai", project_path=str(tmp_path),
+    agent = Agent(provider, "talven", project_path=str(tmp_path),
                   mode="developer", work_mode="Ask")
     agent.plan = lambda req: [{"tool": "ask_user",
                                "inputs": {"question": "Pick one?",
@@ -194,6 +194,6 @@ def test_close_event_marks_clean(tmp_path, monkeypatch):
     monkeypatch.setattr(main_module, "CONVERSATIONS_FILE", tmp_path / "conversations.json")
     monkeypatch.setattr(main_module, "MEMORY_FILE", tmp_path / "memory.json")
     app = QApplication.instance() or QApplication([])
-    win = main_module.ForgeAIWindow()
+    win = main_module.TalvenWindow()
     win.closeEvent(QCloseEvent())
     assert json.loads((tmp_path / "session.flag").read_text(encoding="utf-8"))["clean_shutdown"] is True

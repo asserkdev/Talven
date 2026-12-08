@@ -1,5 +1,5 @@
 """
-ForgeAI Blender integration: modular, data-driven skill registry.
+Talven Blender integration: modular, data-driven skill registry.
 
 Each capability (import/export assets, scene analysis, object creation,
 material assignment, geometry processing, optimization, environment
@@ -38,7 +38,7 @@ SKILLS: Dict[str, Dict[str, Any]] = {
             "    info['objects'].append({'name': ob.name, 'type': ob.type,\n"
             "                            'location': list(ob.location),\n"
             "                            'material_slots': len(ob.material_slots)})\n"
-            "print('FORGEAI_SCENE_JSON:' + json.dumps(info))\n"
+            "print('TALVEN_SCENE_JSON:' + json.dumps(info))\n"
         ),
     },
     "create_object": {
@@ -64,7 +64,7 @@ SKILLS: Dict[str, Dict[str, Any]] = {
             "    ob.name = {name!r}\n"
             "if {scale!r}:\n"
             "    ob.scale = tuple({scale!r})\n"
-            "print('FORGEAI_CREATED:' + ob.name)\n"
+            "print('TALVEN_CREATED:' + ob.name)\n"
         ),
     },
     "assign_material": {
@@ -77,7 +77,7 @@ SKILLS: Dict[str, Dict[str, Any]] = {
             "import bpy\n"
             "ob = bpy.data.objects.get({object!r})\n"
             "if ob is None:\n"
-            "    raise SystemExit('FORGEAI_ERROR: object not found')\n"
+            "    raise SystemExit('TALVEN_ERROR: object not found')\n"
             "mat = bpy.data.materials.get({material!r})\n"
             "if mat is None:\n"
             "    mat = bpy.data.materials.new({material!r})\n"
@@ -89,7 +89,7 @@ SKILLS: Dict[str, Dict[str, Any]] = {
             "    ob.data.materials[0] = mat\n"
             "else:\n"
             "    ob.data.materials.append(mat)\n"
-            "print('FORGEAI_MATERIAL_OK:' + mat.name)\n"
+            "print('TALVEN_MATERIAL_OK:' + mat.name)\n"
         ),
     },
     "import_asset": {
@@ -110,8 +110,8 @@ SKILLS: Dict[str, Dict[str, Any]] = {
             "elif fmt == 'stl':\n"
             "    bpy.ops.wm.stl_import(filepath=path)\n"
             "else:\n"
-            "    raise SystemExit('FORGEAI_ERROR: unsupported format ' + fmt)\n"
-            "print('FORGEAI_IMPORTED:' + ','.join(sorted(set(bpy.data.objects.keys()) - before)))\n"
+            "    raise SystemExit('TALVEN_ERROR: unsupported format ' + fmt)\n"
+            "print('TALVEN_IMPORTED:' + ','.join(sorted(set(bpy.data.objects.keys()) - before)))\n"
         ),
     },
     "export_asset": {
@@ -132,8 +132,8 @@ SKILLS: Dict[str, Dict[str, Any]] = {
             "elif fmt == 'stl':\n"
             "    bpy.ops.wm.stl_export(filepath=path, export_selected_objects=sel)\n"
             "else:\n"
-            "    raise SystemExit('FORGEAI_ERROR: unsupported format ' + fmt)\n"
-            "print('FORGEAI_EXPORTED:' + path)\n"
+            "    raise SystemExit('TALVEN_ERROR: unsupported format ' + fmt)\n"
+            "print('TALVEN_EXPORTED:' + path)\n"
         ),
     },
     "process_geometry": {
@@ -145,7 +145,7 @@ SKILLS: Dict[str, Dict[str, Any]] = {
             "import bpy\n"
             "ob = bpy.data.objects.get({object!r})\n"
             "if ob is None:\n"
-            "    raise SystemExit('FORGEAI_ERROR: object not found')\n"
+            "    raise SystemExit('TALVEN_ERROR: object not found')\n"
             "bpy.context.view_layer.objects.active = ob\n"
             "op = {operation!r}\n"
             "if op == 'subsurf':\n"
@@ -161,8 +161,8 @@ SKILLS: Dict[str, Dict[str, Any]] = {
             "elif op == 'apply_transforms':\n"
             "    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)\n"
             "else:\n"
-            "    raise SystemExit('FORGEAI_ERROR: unknown operation ' + op)\n"
-            "print('FORGEAI_GEOMETRY_OK:' + op)\n"
+            "    raise SystemExit('TALVEN_ERROR: unknown operation ' + op)\n"
+            "print('TALVEN_GEOMETRY_OK:' + op)\n"
         ),
     },
     "optimize_asset": {
@@ -181,7 +181,7 @@ SKILLS: Dict[str, Dict[str, Any]] = {
             "    m.ratio = float({ratio!r} or 0.5)\n"
             "    bpy.context.view_layer.objects.active = ob\n"
             "    bpy.ops.object.modifier_apply(modifier=m.name)\n"
-            "    print(f'FORGEAI_OPTIMIZED:{name}:{before}->{len(ob.data.polygons)}')\n"
+            "    print(f'TALVEN_OPTIMIZED:{name}:{before}->{len(ob.data.polygons)}')\n"
         ),
     },
     "generate_environment": {
@@ -203,7 +203,7 @@ SKILLS: Dict[str, Dict[str, Any]] = {
             "bg = world.node_tree.nodes.get('Background')\n"
             "if bg:\n"
             "    bg.inputs['Strength'].default_value = 1.0\n"
-            "print('FORGEAI_ENVIRONMENT_OK')\n"
+            "print('TALVEN_ENVIRONMENT_OK')\n"
         ),
     },
 }

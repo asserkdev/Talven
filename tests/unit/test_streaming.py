@@ -1,5 +1,5 @@
 """
-Unit tests for ForgeAI streaming behavior.
+Unit tests for Talven streaming behavior.
 Updated for new agent that calls stream_chat directly.
 """
 import sys
@@ -23,7 +23,7 @@ def isolate_agent_checkpoint_data(tmp_path, monkeypatch):
 def make_streaming_provider(tokens=None):
     """Create a mock provider that streams specific tokens."""
     if tokens is None:
-        tokens = ["Hello", " from", " ForgeAI", "!"]
+        tokens = ["Hello", " from", " Talven", "!"]
 
     provider = MagicMock()
     provider.is_simple_request.return_value = False

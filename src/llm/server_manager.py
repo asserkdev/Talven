@@ -9,7 +9,7 @@ import requests
 
 
 class LocalServerManager:
-    """Starts and stops the ForgeAI llama.cpp server."""
+    """Starts and stops the Talven llama.cpp server."""
 
     def __init__(
         self,
@@ -42,7 +42,7 @@ class LocalServerManager:
         self.threads = threads
 
         self.process: Optional[subprocess.Popen] = None
-        self.started_by_forgeai = False
+        self.started_by_talven = False
 
     @property
     def base_url(self) -> str:
@@ -122,7 +122,7 @@ class LocalServerManager:
             creationflags=creationflags,
         )
 
-        self.started_by_forgeai = True
+        self.started_by_talven = True
 
         if not wait:
             return True
@@ -143,7 +143,7 @@ class LocalServerManager:
         return False
 
     def stop(self) -> None:
-        if not self.started_by_forgeai:
+        if not self.started_by_talven:
             return
 
         if self.process is None:
@@ -157,4 +157,4 @@ class LocalServerManager:
                 self.process.kill()
 
         self.process = None
-        self.started_by_forgeai = False
+        self.started_by_talven = False

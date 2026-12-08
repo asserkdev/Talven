@@ -16,7 +16,7 @@ def make_window(monkeypatch, tmp_path):
     monkeypatch.setattr(m, "CONVERSATIONS_FILE", tmp_path / "conversations.json")
     monkeypatch.setattr(m, "MEMORY_FILE", tmp_path / "memory.json")
     app = QApplication.instance() or QApplication([])
-    win = m.ForgeAIWindow()
+    win = m.TalvenWindow()
     win.show()
     return app, win
 
@@ -42,7 +42,7 @@ def test_two_chats_run_concurrently(monkeypatch, tmp_path):
         win.new_chat()
         conv_a = win.active_conversation["id"]
         provider_a = MagicMock()
-        agent_a = Agent(provider_a, "forgeai", project_path=str(tmp_path),
+        agent_a = Agent(provider_a, "talven", project_path=str(tmp_path),
                         mode="developer", work_mode="Ask")
         agent_a.run_stream = scripted_run("A")
         win._agents[conv_a] = agent_a
@@ -53,7 +53,7 @@ def test_two_chats_run_concurrently(monkeypatch, tmp_path):
         win.new_chat()
         conv_b = win.active_conversation["id"]
         provider_b = MagicMock()
-        agent_b = Agent(provider_b, "forgeai", project_path=str(tmp_path),
+        agent_b = Agent(provider_b, "talven", project_path=str(tmp_path),
                         mode="developer", work_mode="Ask")
         agent_b.run_stream = scripted_run("B", delay=0.2)
         win._agents[conv_b] = agent_b
@@ -102,7 +102,7 @@ def test_stop_visibility_and_delete_cleanup(monkeypatch, tmp_path):
         win.new_chat()
         conv = win.active_conversation["id"]
         provider = MagicMock()
-        agent = Agent(provider, "forgeai", project_path=str(tmp_path),
+        agent = Agent(provider, "talven", project_path=str(tmp_path),
                       mode="developer", work_mode="Ask")
         agent.run_stream = scripted_run("Z", delay=2.0)
         win._agents[conv] = agent

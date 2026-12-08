@@ -1,5 +1,5 @@
 """
-ForgeAI dependency-aware startup system.
+Talven dependency-aware startup system.
 
 Every module declares its dependencies. The startup manager validates
 the dependency graph, loads modules in dependency order, waits for
@@ -7,7 +7,7 @@ unavailable dependencies, and produces a startup report.
 
 Design rules:
 - No project-specific knowledge here; checks are injected callables.
-- A module is "critical" or "optional". ForgeAI is not fully activated
+- A module is "critical" or "optional". Talven is not fully activated
   until every critical module reports OK.
 - Optional modules may stay in WAITING without blocking activation.
 
@@ -196,7 +196,7 @@ def format_report(report: Dict) -> str:
     if report.get("error"):
         lines.append(f"Startup error: {report['error']}")
     lines.append(
-        "ForgeAI activated." if report.get("ready")
-        else "ForgeAI NOT fully activated — critical modules missing."
+        "Talven activated." if report.get("ready")
+        else "Talven NOT fully activated — critical modules missing."
     )
     return "\n".join(lines)

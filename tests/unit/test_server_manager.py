@@ -1,5 +1,5 @@
 """
-Unit tests for ForgeAI LocalServerManager.
+Unit tests for Talven LocalServerManager.
 """
 import sys
 import os
@@ -24,7 +24,7 @@ def test_server_manager_construction():
     assert manager.context_size == 4096
     assert manager.threads == 8
     assert manager.process is None
-    assert manager.started_by_forgeai is False
+    assert manager.started_by_talven is False
 
 
 def test_server_manager_ctx_size_alias():

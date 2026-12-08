@@ -1,5 +1,5 @@
 """
-ForgeAI Cloud LLM Provider
+Talven Cloud LLM Provider
 
 Fallback provider that uses OpenAI or Anthropic when the local
 llama-server is unavailable.

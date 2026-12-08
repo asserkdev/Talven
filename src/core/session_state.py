@@ -1,5 +1,5 @@
 """
-ForgeAI Session State — persist/resume agent task state across restarts.
+Talven Session State — persist/resume agent task state across restarts.
 
 State is written atomically to data/agent_state.json at task boundaries
 (start/iteration/complete) so the agent can resume if the application is

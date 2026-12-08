@@ -1,4 +1,4 @@
-"""Live model probes for the ForgeAI evaluation (needs llama-server).
+"""Live model probes for the Talven evaluation (needs llama-server).
 
 Six probes against the real local model: planner accuracy (fast),
 a math run, an attachment Q&A run, a tiny verified build, and an
@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 
 STATE_FILES = ["goals.json", "tasks.json", "subtasks.json", "workflows.json",
                "task_checkpoints.json", "agent_state.json", "change_history.json",
-               "script_patterns.json", "decisions.json", "forgeai_memory.json"]
+               "script_patterns.json", "decisions.json", "talven_memory.json"]
 
 PROBE_TIMEOUT = 420
 
@@ -55,7 +55,7 @@ def build_agent(project_dir):
     from src.llm.local_llm import LocalLLMProvider
     from src.core.agent import Agent
     provider = LocalLLMProvider()
-    return Agent(provider, "forgeai", project_path=str(project_dir),
+    return Agent(provider, "talven", project_path=str(project_dir),
                  mode="developer", work_mode="Build")
 
 

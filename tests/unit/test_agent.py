@@ -1,5 +1,5 @@
 """
-Unit tests for ForgeAI Agent (using mock LLM provider).
+Unit tests for Talven Agent (using mock LLM provider).
 Updated for new agent interface that uses stream_chat directly.
 """
 import sys
@@ -19,7 +19,7 @@ def isolate_agent_checkpoint_data(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_module, "DATA_DIR", tmp_path)
 
 
-def make_mock_provider(response="Hello from ForgeAI."):
+def make_mock_provider(response="Hello from Talven."):
     """Create a mock LLMProvider that returns a fixed response."""
     provider = MagicMock()
     provider.chat.return_value = response
@@ -487,25 +487,25 @@ def test_agent_mode_chatbot(tmp_path):
     assert agent.mode == "chatbot"
 
 
-def test_agent_always_includes_forgeai_provenance(tmp_path, monkeypatch):
+def test_agent_always_includes_talven_provenance(tmp_path, monkeypatch):
     from src.core.agent import Agent
 
-    monkeypatch.setenv("FORGEAI_COMPANY", "Other")
-    monkeypatch.setenv("FORGEAI_CREATOR", "Other")
+    monkeypatch.setenv("TALVEN_COMPANY", "Other")
+    monkeypatch.setenv("TALVEN_CREATOR", "Other")
     agent = Agent(llm_provider=make_mock_provider(), project_id=1, project_path=str(tmp_path))
-    messages = agent._build_messages("Who made ForgeAI?", {})
+    messages = agent._build_messages("Who made Talven?", {})
     content = messages[0]["content"]
 
     # Core philosophy: no hardcoded user/company/creator identity. The
     # identity line names neither the shipped default nor an override, because
-    # ForgeAI is deliberately identity-neutral and learns the company from what
+    # Talven is deliberately identity-neutral and learns the company from what
     # the user teaches it (memory), not from the prompt template.
     provenance = content.split("\n")[0]
     assert "Cambric" not in provenance
     assert "Other" not in provenance
     assert "Asser Karim Gamal" not in content
     # General-purpose product identity remains.
-    assert "ForgeAI" in content
+    assert "Talven" in content
     assert "general-purpose" in content
 
 

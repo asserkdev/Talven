@@ -14,7 +14,7 @@ class TaskPlanner:
 
     def plan(self, request: str) -> List[Dict[str, Any]]:
         prompt = f"""
-You are ForgeAI's task planner.
+You are Talven's task planner.
 
 Convert the user's request into tool calls.
 

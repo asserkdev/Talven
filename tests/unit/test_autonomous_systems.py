@@ -1,4 +1,4 @@
-"""Tests for ForgeAI autonomous systems: startup, recovery, audit,
+"""Tests for Talven autonomous systems: startup, recovery, audit,
 decomposition, workflow, validation, filesafety, scripts, blender
 skills, developer console, and the tool-framework health layer."""
 import json
@@ -151,7 +151,7 @@ def test_audit_detects_corrupt_database(tmp_path):
     from src.core.audit import SelfAudit
     data = tmp_path / "data"
     data.mkdir()
-    (data / "forgeai_settings.json").write_text("{}", encoding="utf-8")
+    (data / "talven_settings.json").write_text("{}", encoding="utf-8")
     (data / "tasks.json").write_text("{broken", encoding="utf-8")
     report = SelfAudit(project_root=tmp_path, settings={}).run()
     assert any(i.area == "database" for i in report.issues)

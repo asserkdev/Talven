@@ -1,5 +1,5 @@
 """
-ForgeAI Task & Goal Manager.
+Talven Task & Goal Manager.
 
 Provides persistent task and goal tracking for the agent.
 Tasks and goals are stored in data/tasks.json and data/goals.json
@@ -125,7 +125,7 @@ class Goal:
 
 
 class TaskManager:
-    """Manages tasks and goals for the ForgeAI agent."""
+    """Manages tasks and goals for the Talven agent."""
 
     def __init__(
         self,

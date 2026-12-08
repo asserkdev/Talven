@@ -16,7 +16,7 @@ if ROOT not in sys.path:
 def isolate_data(tmp_path, monkeypatch):
     from src.core import agent as agent_module
     monkeypatch.setattr(agent_module, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(agent_module, "MEMORY_FILE", tmp_path / "forgeai_memory.json")
+    monkeypatch.setattr(agent_module, "MEMORY_FILE", tmp_path / "talven_memory.json")
 
 
 def make_agent(**kwargs):
@@ -26,7 +26,7 @@ def make_agent(**kwargs):
     provider.chat.return_value = "ok"
     provider.stream_chat.return_value = iter(())
     provider.is_simple_request.return_value = False
-    return Agent(provider, "forgeai", project_path=".", mode="developer",
+    return Agent(provider, "talven", project_path=".", mode="developer",
                  work_mode="Build", **kwargs)
 
 
@@ -82,11 +82,11 @@ def test_chores_filewatch_baseline_then_change(tmp_path):
 def test_learn_url_stores_knowledge(tmp_path):
     agent = make_agent()
     agent._t_read_url = lambda inputs: {"success": True,
-                                        "content": "ForgeAI is a local AI assistant. " * 20}
+                                        "content": "Talven is a local AI assistant. " * 20}
     out = agent.execute_tool("learn_url", {"url": "https://example.com/x"})
     assert out["success"] is True
     assert out["url"] == "https://example.com/x"
-    mems = json.loads((tmp_path / "forgeai_memory.json").read_text(encoding="utf-8"))
+    mems = json.loads((tmp_path / "talven_memory.json").read_text(encoding="utf-8"))
     assert mems and mems[0].get("kind") == "Knowledge"
     assert "example.com" in mems[0]["text"]
 
@@ -98,7 +98,7 @@ def test_learn_url_needs_url():
 def test_remember_kind_stored(tmp_path):
     agent = make_agent()
     agent.execute_tool("remember", {"text": "likes dark mode", "kind": "Preferences"})
-    mems = json.loads((tmp_path / "forgeai_memory.json").read_text(encoding="utf-8"))
+    mems = json.loads((tmp_path / "talven_memory.json").read_text(encoding="utf-8"))
     assert mems[0]["kind"] == "Preferences"
 
 
@@ -161,7 +161,7 @@ def test_popout_open_refresh_close(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "CONVERSATIONS_FILE", tmp_path / "conversations.json")
     monkeypatch.setattr(m, "MEMORY_FILE", tmp_path / "memory.json")
     app = QApplication.instance() or QApplication([])
-    win = m.ForgeAIWindow()
+    win = m.TalvenWindow()
     win.show()
     try:
         win.new_chat()

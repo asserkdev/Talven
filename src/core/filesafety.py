@@ -1,5 +1,5 @@
 """
-ForgeAI filesystem safety: backups, versioning, write verification, rollback.
+Talven filesystem safety: backups, versioning, write verification, rollback.
 
 Rule: never modify an existing file without a backup. The backup manager
 keeps the last N versions of every touched file under data/backups/ and

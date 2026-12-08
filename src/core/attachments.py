@@ -15,7 +15,7 @@ class AttachmentContext:
         ".cs", ".go", ".rs", ".php", ".rb", ".sh", ".ps1", ".bat",
     }
     IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico"}
-    IGNORED_FOLDERS = {".git", ".forgeai", "node_modules", ".venv", "venv", "__pycache__", "dist", "build"}
+    IGNORED_FOLDERS = {".git", ".talven", "node_modules", ".venv", "venv", "__pycache__", "dist", "build"}
 
     @staticmethod
     def _size(path: Path) -> str:

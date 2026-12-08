@@ -35,7 +35,7 @@ def _plan_only_agent(tmp_path, monkeypatch, work_mode="Build",
     provider.is_simple_request.return_value = False
     monkeypatch.setattr(am, "DATA_DIR", tmp_path)
     monkeypatch.setattr(am, "MEMORY_FILE", tmp_path / "mem.json")
-    agent = am.Agent(provider, "forgeai", project_path=str(tmp_path),
+    agent = am.Agent(provider, "talven", project_path=str(tmp_path),
                      mode="developer", work_mode=work_mode)
     agent.task_manager = TaskManager(tmp_path / "tasks.json", tmp_path / "goals.json")
     agent.subtask_store = SubtaskStore(tmp_path / "subtasks.json")
@@ -152,7 +152,7 @@ def test_chain_gate_is_bounded_so_missions_cannot_deadlock(tmp_path, monkeypatch
     provider.chat.return_value = "COMPLETE"
     provider.is_simple_request.return_value = False
 
-    agent = am.Agent(provider, "forgeai", project_path=str(tmp_path),
+    agent = am.Agent(provider, "talven", project_path=str(tmp_path),
                      mode="developer", work_mode="Build")
     agent.task_manager = TaskManager(tmp_path / "t.json", tmp_path / "g.json")
     agent.subtask_store = SubtaskStore(tmp_path / "s.json")
@@ -182,7 +182,7 @@ def test_early_complete_verdict_cannot_drain_a_task_chain(tmp_path, monkeypatch)
     provider.chat.return_value = "COMPLETE"   # premature success, always
     provider.is_simple_request.return_value = False
 
-    agent = am.Agent(provider, "forgeai", project_path=str(tmp_path),
+    agent = am.Agent(provider, "talven", project_path=str(tmp_path),
                      mode="developer", work_mode="Build")
     agent.task_manager = TaskManager(tmp_path / "t.json", tmp_path / "g.json")
     agent.subtask_store = SubtaskStore(tmp_path / "s.json")
@@ -230,7 +230,7 @@ def test_stall_guard_still_catches_a_pure_prose_run(tmp_path, monkeypatch):
          "Next I will design it."])
     provider.chat.return_value = "COMPLETE"
     provider.is_simple_request.return_value = False
-    agent = am.Agent(provider, "forgeai", project_path=str(tmp_path),
+    agent = am.Agent(provider, "talven", project_path=str(tmp_path),
                      mode="developer", work_mode="Build")
     agent.task_manager = TaskManager(tmp_path / "t.json", tmp_path / "g.json")
     agent.subtask_store = SubtaskStore(tmp_path / "s.json")

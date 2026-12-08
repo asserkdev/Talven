@@ -1,5 +1,5 @@
 """
-ForgeAI self-healing system: failure recovery with state preservation.
+Talven self-healing system: failure recovery with state preservation.
 
 Workflow:
     Failure → Save State → Diagnose → Recover → Resume

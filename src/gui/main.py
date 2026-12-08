@@ -67,13 +67,13 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 ASSETS = ROOT / "assets"
 
-SETTINGS_FILE = DATA / "forgeai_settings.json"
+SETTINGS_FILE = DATA / "talven_settings.json"
 CONVERSATIONS_FILE = DATA / "conversations.json"
-MEMORY_FILE = DATA / "forgeai_memory.json"
+MEMORY_FILE = DATA / "talven_memory.json"
 TERMINAL_HISTORY_FILE = DATA / "terminal_history.json"
 
 HOST = "127.0.0.1"
-PORT = 8080
+PORT = 8081
 
 SERVER_BASE = f"http://{HOST}:{PORT}"
 API_BASE = f"{SERVER_BASE}/v1"
@@ -87,9 +87,9 @@ def _get_server_base(settings: dict) -> str:
 def _get_api_base(settings: dict) -> str:
     return _get_server_base(settings) + "/v1"
 
-MODEL_REPO = "lmstudio-community/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M"
+MODEL_REPO = "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:q5_k_m"
 
-ICON = ASSETS / "forgeai.ico"
+ICON = ASSETS / "talven.ico"
 _single_instance_mutex = None
 
 PROJECT_TEMPLATES = {
@@ -143,7 +143,7 @@ EXCLUDED = {
     "runtime",
     "models",
     "backup",
-    ".forgeai",
+    ".talven",
 }
 
 
@@ -236,7 +236,7 @@ def normalize_base_url(url: str) -> str:
 
 def construct(cls, values: dict):
     """
-    Construct existing ForgeAI backend classes without assuming
+    Construct existing Talven backend classes without assuming
     one exact historical constructor signature.
     """
     try:
@@ -351,7 +351,7 @@ def build_agent(provider, project_path: Path, mode: str = "developer", settings=
 
     values = {
         "project_path": project_path,
-        "project_id": "forgeai",
+        "project_id": "talven",
         "llm_provider": provider,
         "mode": mode,
         "max_tokens": int((settings or {}).get("response_max_tokens", 768) or 768),
@@ -382,47 +382,31 @@ class ServerWorker(QThread):
                 self.ready.emit(True, "Local AI server already running")
                 return
 
-            manager = build_server_manager(self._settings_ref)
-
-            if manager is None:
-                self.ready.emit(
-                    False,
-                    "Server manager unavailable"
-                )
+            # The Rust engine is the single owner of Talven-started model
+            # processes. Do not revive the legacy manager or attach to an
+            # unrelated process on the former app's 8080 port.
+            from src.core.talven_engine import TalvenEngineClient
+            engine = TalvenEngineClient()
+            started = engine.start_model("coding")
+            if not started.get("ok"):
+                self.ready.emit(False, started.get("error", "Could not start Talven's coding model"))
                 return
 
-            started = False
-
-            for method_name in ("start", "start_server", "launch"):
-                method = getattr(manager, method_name, None)
-                if callable(method):
-                    try:
-                        result = method()
-                        started = result is not False
-                        break
-                    except TypeError:
-                        continue
-                    except Exception:
-                        continue
-
-            if not started:
-                self.ready.emit(
-                    False,
-                    "Could not start local AI server"
-                )
-                return
-
-            deadline = time.time() + 25
+            # Initial model download and CPU loading are longer than a chat
+            # response. This loop is off the UI thread and Models immediately
+            # reports LOADING instead of looking frozen.
+            deadline = time.time() + 300
 
             while time.time() < deadline:
                 if api_healthy():
                     self.ready.emit(True, "Local AI is ready")
                     return
+                engine.refresh_model_health()
                 time.sleep(0.4)
 
             self.ready.emit(
                 False,
-                "Server started but did not become ready"
+                "Coding model is still downloading or loading; check Models for its live state"
             )
 
         except Exception as exc:
@@ -620,7 +604,7 @@ class ChatPopout(QMainWindow):
         super().__init__(main)
         self._main = main
         self._conv_id = conv_id
-        self.setWindowTitle("ForgeAI Chat")
+        self.setWindowTitle("Talven Chat")
         self.resize(560, 700)
 
         central = QWidget()
@@ -679,7 +663,7 @@ class ChatPopout(QMainWindow):
         if conv is None:
             self.title_label.setText("(deleted)")
             return
-        self.setWindowTitle(f"ForgeAI — {conv.get('title', 'Chat')}")
+        self.setWindowTitle(f"Talven — {conv.get('title', 'Chat')}")
         self.title_label.setText(conv.get("title", "Chat"))
         while self.layout.count():
             item = self.layout.takeAt(0)
@@ -775,7 +759,7 @@ class MessageCard(QFrame):
         outer.setSpacing(8)
 
         # ── Name row ──────────────────────────────────────────────
-        name_label = QLabel("You" if role == "user" else "ForgeAI")
+        name_label = QLabel("You" if role == "user" else "Talven")
         name_label.setObjectName("MessageName")
 
         name_row = QHBoxLayout()
@@ -915,7 +899,7 @@ class TaskRunCard(QFrame):
         self.tabs.addTab(self.artifacts, "Artifacts")
         self.tabs.addTab(self.checks, "Checks")
         outer.addWidget(self.tabs)
-        self.overview.setHtml("<p><b>Mission created.</b> ForgeAI is mapping the project before it changes anything.</p>")
+        self.overview.setHtml("<p><b>Mission created.</b> Talven is mapping the project before it changes anything.</p>")
 
     def _toggle(self, hidden: bool):
         self.tabs.setVisible(not hidden); self.toggle.setText("Show details" if hidden else "Hide details")
@@ -967,7 +951,7 @@ class SettingsDialog(QDialog):
 
         self.settings = dict(settings)
 
-        self.setWindowTitle("ForgeAI Settings")
+        self.setWindowTitle("Talven Settings")
         self.resize(900, 650)
 
         root = QVBoxLayout(self)
@@ -1165,7 +1149,7 @@ class SettingsDialog(QDialog):
             "Project inspects existing code; Mission enables long autonomous work."
         )
 
-        model_note = QLabel("Restart ForgeAI after changing model settings.")
+        model_note = QLabel("Restart Talven after changing model settings.")
         model_note.setObjectName("Muted")
         model_note.setWordWrap(True)
 
@@ -1211,7 +1195,7 @@ class SettingsDialog(QDialog):
         # Media
         media = QWidget()
         media_form = QFormLayout(media)
-        media_help = QLabel("Configure optional image generation and local image understanding. ForgeAI only contacts a vision service when you attach an image.")
+        media_help = QLabel("Configure optional image generation and local image understanding. Talven only contacts a vision service when you attach an image.")
         media_help.setObjectName("Muted"); media_help.setWordWrap(True)
         self.image_provider = QComboBox(); self.image_provider.addItems(["None", "Local diffusion / FLUX", "OpenAI Images"])
         self.image_provider.setCurrentText(self.settings.get("image_provider", "None"))
@@ -1278,7 +1262,7 @@ class SettingsDialog(QDialog):
             self.settings.get("chatbot_mode", False)
         )
 
-        tf.addRow("Enable ForgeAI tools", self.allow_tools)
+        tf.addRow("Enable Talven tools", self.allow_tools)
         tf.addRow("Default to Chatbot mode", self.chatbot_mode_setting)
 
         self.show_run_plan = QCheckBox()
@@ -1303,7 +1287,7 @@ class SettingsDialog(QDialog):
 
         self.desktop_operator_enabled = QCheckBox()
         self.desktop_operator_enabled.setChecked(self.settings.get("desktop_operator_enabled", True))
-        desktop_note = QLabel("Lets ForgeAI visibly control installed Windows apps using the mouse and keyboard. It will not automate terminals, credential prompts, or security apps. Restart ForgeAI after changing this setting.")
+        desktop_note = QLabel("Lets Talven visibly control installed Windows apps using the mouse and keyboard. It will not automate terminals, credential prompts, or security apps. Restart Talven after changing this setting.")
         desktop_note.setObjectName("Muted"); desktop_note.setWordWrap(True)
         tf.addRow("Allow desktop app control", self.desktop_operator_enabled)
         tf.addRow("", desktop_note)
@@ -1311,7 +1295,7 @@ class SettingsDialog(QDialog):
         self.autonomy_level = QComboBox()
         self.autonomy_level.addItems(["Read-only", "Balanced", "Full project"])
         self.autonomy_level.setCurrentText(self.settings.get("autonomy_level", "Full project"))
-        autonomy_note = QLabel("Read-only starts ForgeAI in Ask mode. Balanced starts in Plan mode. Full project starts in Build mode. You can still change the mode per message.")
+        autonomy_note = QLabel("Read-only starts Talven in Ask mode. Balanced starts in Plan mode. Full project starts in Build mode. You can still change the mode per message.")
         autonomy_note.setObjectName("Muted"); autonomy_note.setWordWrap(True)
         tf.addRow("Default autonomy", self.autonomy_level); tf.addRow("", autonomy_note)
 
@@ -1393,9 +1377,9 @@ class SettingsDialog(QDialog):
         self.notify_sound.setChecked(self.settings.get("notify_sound", True))
         xf.addRow("Notification sound", self.notify_sound)
 
-        erase_note = QLabel("Deletes ForgeAI's local conversations, memory, task history, playbooks, project briefs, settings, and audit records. It does not delete your projects, models, runtime, or the application.")
+        erase_note = QLabel("Deletes Talven's local conversations, memory, task history, playbooks, project briefs, settings, and audit records. It does not delete your projects, models, runtime, or the application.")
         erase_note.setObjectName("Muted"); erase_note.setWordWrap(True)
-        erase = QPushButton("Remove all ForgeAI data")
+        erase = QPushButton("Remove all Talven data")
         erase.setObjectName("DangerButton")
         erase.clicked.connect(self.remove_all_data)
         xf.addRow("Local data", erase_note)
@@ -1476,25 +1460,25 @@ class SettingsDialog(QDialog):
 
     def remove_all_data(self):
         first = QMessageBox.warning(
-            self, "Remove all ForgeAI data?",
-            "This permanently removes ForgeAI's local chats, memories, settings, task history, playbooks, project briefs, and audit history. Your projects and models are not affected.",
+            self, "Remove all Talven data?",
+            "This permanently removes Talven's local chats, memories, settings, task history, playbooks, project briefs, and audit history. Your projects and models are not affected.",
             QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
             QMessageBox.StandardButton.Cancel,
         )
         if first != QMessageBox.StandardButton.Yes:
             return
-        phrase, ok = QInputDialog.getText(self, "Final confirmation", "Type ERASE FORGEAI DATA to continue:")
-        if not ok or phrase.strip() != "ERASE FORGEAI DATA":
-            QMessageBox.information(self, "Data kept", "ForgeAI data was not removed.")
+        phrase, ok = QInputDialog.getText(self, "Final confirmation", "Type ERASE TALVEN DATA to continue:")
+        if not ok or phrase.strip() != "ERASE TALVEN DATA":
+            QMessageBox.information(self, "Data kept", "Talven data was not removed.")
             return
         try:
             DATA.mkdir(parents=True, exist_ok=True)
-            from src.core.user_data import erase_forgeai_state
-            result = erase_forgeai_state(DATA)
+            from src.core.user_data import erase_talven_state
+            result = erase_talven_state(DATA)
             if result["errors"]:
                 QMessageBox.critical(
                     self, "Some data could not be removed",
-                    "ForgeAI removed what it could, but these items were locked:\n\n" + "\n".join(result["errors"]),
+                    "Talven removed what it could, but these items were locked:\n\n" + "\n".join(result["errors"]),
                 )
                 return
             # Reset in-memory state immediately so the wipe is visible even
@@ -1510,8 +1494,8 @@ class SettingsDialog(QDialog):
                         pass
             except Exception:
                 pass
-            preserved = "\n\nPreserved: data\\projects (project content is never treated as ForgeAI application data)." if result["skipped"] else ""
-            QMessageBox.information(self, "ForgeAI data removed", "ForgeAI's local data was removed. ForgeAI will now close; reopen it to start fresh." + preserved)
+            preserved = "\n\nPreserved: data\\projects (project content is never treated as Talven application data)." if result["skipped"] else ""
+            QMessageBox.information(self, "Talven data removed", "Talven's local data was removed. Talven will now close; reopen it to start fresh." + preserved)
             try:
                 from PyQt6.QtWidgets import QApplication
                 QApplication.instance().quit()
@@ -1541,7 +1525,7 @@ class QDoubleSpinBoxCompat(QSpinBox):
         super().setValue(int(float(value) * 10))
 
 
-class ForgeAIWindow(QMainWindow):
+class TalvenWindow(QMainWindow):
     # Emitted whenever a conversation's transcript changes (any chat,
     # foreground or background) so pop-out windows stay live.
     conversation_updated = pyqtSignal(str)
@@ -1585,8 +1569,8 @@ class ForgeAIWindow(QMainWindow):
                 "enter_to_send": True, "auto_read": False, "work_mode": "Build",
                 "project_path": str(ROOT), "show_timestamps": False,
                 "response_max_tokens": 768,
-                "model_repo": "lmstudio-community/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
-                "server_host": "127.0.0.1", "server_port": 8080,
+                "model_repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:q5_k_m",
+                "server_host": "127.0.0.1", "server_port": 8081,
                 "ctx_size": 2048, "threads": 8,
                 "cloud_provider": "None", "cloud_api_key": "", "cloud_model": "",
                 "elite_workflow": "Review",
@@ -1663,7 +1647,7 @@ class ForgeAIWindow(QMainWindow):
             )
         )
 
-        self.setWindowTitle("ForgeAI")
+        self.setWindowTitle("Talven")
         self.setMinimumSize(1180, 760)
         self.resize(1440, 900)
 
@@ -1714,7 +1698,12 @@ class ForgeAIWindow(QMainWindow):
         except Exception:
             pass
 
-        QTimer.singleShot(200, self.start_ai)
+        # Qt's offscreen platform is used for deterministic GUI tests. Those
+        # windows inject mock agents and must never trigger a real first-run
+        # model download/load simply because their event loop is pumped.
+        # Normal desktop launches retain automatic Coding-role startup.
+        if os.environ.get("QT_QPA_PLATFORM", "").casefold() != "offscreen":
+            QTimer.singleShot(200, self.start_ai)
 
     def _try_cloud_fallback(self) -> bool:
         """Complete the Cloud Fallback feature: when the local server is
@@ -1964,7 +1953,7 @@ class ForgeAIWindow(QMainWindow):
 
         self.status = QStatusBar()
         self.setStatusBar(self.status)
-        self.status.showMessage("Starting ForgeAI...")
+        self.status.showMessage("Starting Talven...")
 
         # Viewports paint with the OS palette (white) by default and Qt
         # stylesheets cannot target them reliably — switch every scroll
@@ -2007,7 +1996,7 @@ class ForgeAIWindow(QMainWindow):
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(mark)
 
-        brand = QLabel("ForgeAI")
+        brand = QLabel("Talven")
         brand.setObjectName("Brand")
         layout.addWidget(brand)
 
@@ -2076,7 +2065,7 @@ class ForgeAIWindow(QMainWindow):
 
         self.nav_buttons = []
 
-        # ForgeAI is an autonomous AI platform, not a chatbot: the
+        # Talven is an autonomous AI platform, not a chatbot: the
         # navigation exposes operations (tasks, agents, models, health)
         # alongside conversation. Indices match the page stack order.
         groups = [
@@ -2342,7 +2331,7 @@ class ForgeAIWindow(QMainWindow):
             worker = self.workers.get(active_id)
             agent = getattr(worker, "agent", None) if worker else self.agent
             if agent is None:
-                self.inspector_state.setPlainText("ForgeAI is connecting to the selected model.")
+                self.inspector_state.setPlainText("Talven is connecting to the selected model.")
                 self.inspector_timeline.setPlainText("No active execution trace.")
                 self.inspector_evidence.setPlainText("No evidence yet.")
                 return
@@ -2656,7 +2645,7 @@ class ForgeAIWindow(QMainWindow):
         try:
             root = Path(path)
             excluded = {".git", ".venv", "venv", "node_modules", "__pycache__",
-                        "runtime", "models", "dist", "build", ".forgeai"}
+                        "runtime", "models", "dist", "build", ".talven"}
             count = 0
             newest = 0.0
             for base, dirs, names in __import__("os").walk(root):
@@ -2726,7 +2715,7 @@ class ForgeAIWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_home(self):
-        # Command center: "What is ForgeAI doing right now?" in 5 seconds.
+        # Command center: "What is Talven doing right now?" in 5 seconds.
         # No hero marketing — operational awareness only.
         page = QWidget()
 
@@ -3374,7 +3363,7 @@ class ForgeAIWindow(QMainWindow):
 
         self.input = QTextEdit()
         self.input.setPlaceholderText(
-            "Ask ForgeAI anything about your project..."
+            "Ask Talven anything about your project..."
         )
         self.input.setMinimumHeight(64)
         self.input.setMaximumHeight(140)
@@ -3843,7 +3832,7 @@ class ForgeAIWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_memory(self):
-        # ForgeAI's brain: categories, search, filters, statistics,
+        # Talven's brain: categories, search, filters, statistics,
         # timestamps, and source tracking — an intelligence database.
         page = QWidget()
 
@@ -3853,7 +3842,7 @@ class ForgeAIWindow(QMainWindow):
 
         self._page_header(
             root, "Memory",
-            "What ForgeAI retains between conversations, organized by category.",
+            "What Talven retains between conversations, organized by category.",
             actions=[
                 ("+ Add memory", self.add_memory, True),
                 ("+ Learn URL", self.learn_url_dialog, False),
@@ -3933,7 +3922,7 @@ class ForgeAIWindow(QMainWindow):
         except Exception:
             pass
         prompt = (
-            "Reflect briefly on this recent ForgeAI activity and list up to 5 "
+            "Reflect briefly on this recent Talven activity and list up to 5 "
             "durable lessons (workflows that worked, mistakes to avoid, user "
             "preferences). Reply ONLY as short bullet lines, no padding.\n\n"
             "ACTIVITY:\n" + activity_text[:3000])
@@ -4166,7 +4155,7 @@ class ForgeAIWindow(QMainWindow):
             if not ok or not name.strip():
                 return
             prompt, ok = QInputDialog.getMultiLineText(
-                dlg, "New chore", "What should ForgeAI do each time?")
+                dlg, "New chore", "What should Talven do each time?")
             if not ok or not prompt.strip():
                 return
             kind, ok = QInputDialog.getItem(
@@ -4492,14 +4481,14 @@ class ForgeAIWindow(QMainWindow):
         tabs.addTab(profile_tab, "Project")
 
         brief_tab = QWidget(); brief_layout = QVBoxLayout(brief_tab)
-        brief_intro = QLabel("Give ForgeAI the durable context that should guide every coding task in this project. These notes remain local and are included in normal and Elite agent work.")
+        brief_intro = QLabel("Give Talven the durable context that should guide every coding task in this project. These notes remain local and are included in normal and Elite agent work.")
         brief_intro.setObjectName("Muted"); brief_intro.setWordWrap(True)
         brief_layout.addWidget(brief_intro)
         self.brief_goal = QTextEdit(); self.brief_goal.setPlaceholderText("Product goal — what this project should achieve")
         self.brief_goal.setMaximumHeight(115)
         self.brief_conventions = QTextEdit(); self.brief_conventions.setPlaceholderText("Conventions — architecture, style, preferred libraries, testing expectations")
         self.brief_conventions.setMaximumHeight(150)
-        self.brief_constraints = QTextEdit(); self.brief_constraints.setPlaceholderText("Constraints — privacy, compatibility, budget, things ForgeAI must never change")
+        self.brief_constraints = QTextEdit(); self.brief_constraints.setPlaceholderText("Constraints — privacy, compatibility, budget, things Talven must never change")
         self.brief_constraints.setMaximumHeight(150)
         for label, editor in (("Goal", self.brief_goal), ("Conventions", self.brief_conventions), ("Constraints", self.brief_constraints)):
             brief_layout.addWidget(QLabel(label)); brief_layout.addWidget(editor)
@@ -4517,7 +4506,7 @@ class ForgeAIWindow(QMainWindow):
         tabs.addTab(plan_tab, "Plan & recovery")
 
         evidence_tab = QWidget(); evidence_layout = QVBoxLayout(evidence_tab)
-        evidence_intro = QLabel("Verified tool results and local evaluation outcomes. This is evidence from ForgeAI actions, not model confidence.")
+        evidence_intro = QLabel("Verified tool results and local evaluation outcomes. This is evidence from Talven actions, not model confidence.")
         evidence_intro.setObjectName("Muted"); evidence_intro.setWordWrap(True)
         evidence_layout.addWidget(evidence_intro)
         self.workspace_evidence = QTextEdit(); self.workspace_evidence.setReadOnly(True); self.workspace_evidence.setObjectName("TerminalOutput")
@@ -4538,7 +4527,7 @@ class ForgeAIWindow(QMainWindow):
         custom_form = QGroupBox("Custom scenario")
         custom_layout = QFormLayout(custom_form)
         self.evaluation_name = QLineEdit(); self.evaluation_name.setPlaceholderText("Example: Requirements file route")
-        self.evaluation_request = QTextEdit(); self.evaluation_request.setPlaceholderText("Prompt sent to ForgeAI"); self.evaluation_request.setMaximumHeight(70)
+        self.evaluation_request = QTextEdit(); self.evaluation_request.setPlaceholderText("Prompt sent to Talven"); self.evaluation_request.setMaximumHeight(70)
         self.evaluation_expected_text = QLineEdit(); self.evaluation_expected_text.setPlaceholderText("Optional phrase the response must contain")
         self.evaluation_expected_tool = QLineEdit(); self.evaluation_expected_tool.setPlaceholderText("Optional tool name, for example read_file")
         self.evaluation_profile = QComboBox()
@@ -4601,7 +4590,7 @@ class ForgeAIWindow(QMainWindow):
         tabs.addTab(artifacts_tab, "Artifacts")
 
         terminal_tab = QWidget(); terminal_layout = QVBoxLayout(terminal_tab)
-        terminal_help = QLabel("Run approved development tools in the active project. For multiple steps, write one command per line; ForgeAI runs them in sequence and stops at the first failure.")
+        terminal_help = QLabel("Run approved development tools in the active project. For multiple steps, write one command per line; Talven runs them in sequence and stops at the first failure.")
         terminal_help.setObjectName("Muted"); terminal_help.setWordWrap(True); terminal_layout.addWidget(terminal_help)
         command_row = QHBoxLayout()
         self.workspace_command = QTextEdit(); self.workspace_command.setPlaceholderText("Example: python -m pytest tests -q\ngit status")
@@ -4649,7 +4638,7 @@ class ForgeAIWindow(QMainWindow):
         tabs.addTab(brain_tab, "Project brain")
 
         desktop_tab = QWidget(); desktop_layout = QVBoxLayout(desktop_tab)
-        desktop_note = QLabel("Control is visible and targets one app window at a time. Enable desktop app control in Settings before launching or operating an app. Blender and browsers have dedicated workflows. ForgeAI never controls terminals, password prompts, or security apps.")
+        desktop_note = QLabel("Control is visible and targets one app window at a time. Enable desktop app control in Settings before launching or operating an app. Blender and browsers have dedicated workflows. Talven never controls terminals, password prompts, or security apps.")
         desktop_note.setObjectName("Muted"); desktop_note.setWordWrap(True); desktop_layout.addWidget(desktop_note)
         desktop_search = QHBoxLayout(); self.workspace_desktop_query = QLineEdit(); self.workspace_desktop_query.setPlaceholderText("Find installed app, for example Blender")
         find_apps = QPushButton("Find installed apps"); find_apps.clicked.connect(self.find_desktop_apps)
@@ -4710,7 +4699,7 @@ class ForgeAIWindow(QMainWindow):
         tabs.addTab(preview_tab, "Preview")
 
         playbook_tab = QWidget(); playbook_layout = QVBoxLayout(playbook_tab)
-        playbook_layout.addWidget(QLabel("Choose a repeatable workflow, add your specifics, and send it to ForgeAI. Custom playbooks remain local."))
+        playbook_layout.addWidget(QLabel("Choose a repeatable workflow, add your specifics, and send it to Talven. Custom playbooks remain local."))
         self.playbook_list = QListWidget(); self.playbook_list.itemSelectionChanged.connect(self.preview_playbook)
         playbook_layout.addWidget(self.playbook_list, 1)
         self.playbook_preview = QTextEdit(); self.playbook_preview.setPlaceholderText("Select a playbook, then add your task details here.")
@@ -4722,7 +4711,7 @@ class ForgeAIWindow(QMainWindow):
         tabs.addTab(playbook_tab, "Playbooks")
 
         mission_tab = QWidget(); mission_layout = QVBoxLayout(mission_tab)
-        mission_intro = QLabel("Turn a larger goal into visible work. ForgeAI reads pending and active tasks before it plans, so this board guides autonomous work across chats.")
+        mission_intro = QLabel("Turn a larger goal into visible work. Talven reads pending and active tasks before it plans, so this board guides autonomous work across chats.")
         mission_intro.setObjectName("Muted"); mission_intro.setWordWrap(True); mission_layout.addWidget(mission_intro)
         new_task_row = QHBoxLayout()
         self.mission_task_title = QLineEdit(); self.mission_task_title.setPlaceholderText("Add a task, for example: migrate settings safely")
@@ -4736,7 +4725,7 @@ class ForgeAIWindow(QMainWindow):
         tabs.addTab(mission_tab, "Mission board")
 
         audit_tab = QWidget(); audit_layout = QVBoxLayout(audit_tab)
-        audit_layout.addWidget(QLabel("A local timeline of task changes and ForgeAI self-repairs. Review evidence before keeping or sharing work."))
+        audit_layout.addWidget(QLabel("A local timeline of task changes and Talven self-repairs. Review evidence before keeping or sharing work."))
         self.audit_timeline = QTextBrowser(); self.audit_timeline.setObjectName("MessageText"); audit_layout.addWidget(self.audit_timeline, 1)
         refresh_audit = QPushButton("Refresh audit timeline"); refresh_audit.clicked.connect(self.refresh_audit_timeline); audit_layout.addWidget(refresh_audit)
         tabs.addTab(audit_tab, "Audit timeline")
@@ -4750,7 +4739,7 @@ class ForgeAIWindow(QMainWindow):
     def _workspace_agent_tool(self, name, inputs):
         if self.agent:
             return self.agent.execute_tool(name, inputs)
-        return {"success": False, "error": "ForgeAI agent is still starting."}
+        return {"success": False, "error": "Talven agent is still starting."}
 
     def refresh_workspace(self):
         try:
@@ -4869,7 +4858,7 @@ class ForgeAIWindow(QMainWindow):
     def save_workspace_evaluation(self):
         """Create a reusable local scenario from the Evaluation Lab editor."""
         if not self.agent:
-            self.show_toast("ForgeAI is still starting.")
+            self.show_toast("Talven is still starting.")
             return
         try:
             scenario = self.agent.evaluations.save_scenario({
@@ -4904,7 +4893,7 @@ class ForgeAIWindow(QMainWindow):
             self.show_toast("An evaluation is already running.")
             return
         if not self.agent:
-            self.show_toast("ForgeAI is still starting.")
+            self.show_toast("Talven is still starting.")
             return
         scenario = scenario_item.data(Qt.ItemDataRole.UserRole) or {}
         self.workspace_run_evaluation.setEnabled(False)
@@ -4956,7 +4945,7 @@ class ForgeAIWindow(QMainWindow):
             return
         root = Path(self.project_path).resolve()
         allowed = {".py", ".js", ".jsx", ".ts", ".tsx", ".html", ".css", ".json", ".md", ".yaml", ".yml", ".toml", ".rs", ".go", ".java", ".cs", ".cpp", ".c", ".h", ".sql", ".sh", ".bat", ".ps1", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".svg", ".webp", ".ico", ".txt", ".rst", ".csv", ".jsonl", ".xml", ".log"}
-        ignored = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".forgeai"}
+        ignored = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".talven"}
         items = []
         try:
             for base, dirs, names in os.walk(root):
@@ -5110,7 +5099,7 @@ class ForgeAIWindow(QMainWindow):
             row = QListWidgetItem(item["title"])
             row.setData(Qt.ItemDataRole.UserRole, item["title"])
             self.workspace_desktop_windows.addItem(row)
-        self.workspace_desktop_status.setPlainText(f"Found {self.workspace_desktop_windows.count()} visible windows. Select one to focus, capture, or prepare for a ForgeAI task.")
+        self.workspace_desktop_status.setPlainText(f"Found {self.workspace_desktop_windows.count()} visible windows. Select one to focus, capture, or prepare for a Talven task.")
 
     def launch_selected_desktop_app(self):
         item = self.workspace_desktop_apps.currentItem()
@@ -5157,7 +5146,7 @@ class ForgeAIWindow(QMainWindow):
             self.brief_conventions.toPlainText(),
             self.brief_constraints.toPlainText(),
         )
-        self.show_toast("Project brief saved. ForgeAI will use it in future work.")
+        self.show_toast("Project brief saved. Talven will use it in future work.")
 
     def refresh_playbooks(self):
         if not hasattr(self, "playbook_list"):
@@ -5209,7 +5198,7 @@ class ForgeAIWindow(QMainWindow):
             self.show_toast("Write a task title first."); return
         from src.core.task_manager import TaskManager
         TaskManager().create_task(title, "Created from the Mission board.", priority=3)
-        self.mission_task_title.clear(); self.refresh_mission_tasks(); self.show_toast("Task added to ForgeAI's mission board.")
+        self.mission_task_title.clear(); self.refresh_mission_tasks(); self.show_toast("Task added to Talven's mission board.")
 
     def set_mission_task_status(self, status):
         item = self.mission_task_list.currentItem()
@@ -5223,7 +5212,7 @@ class ForgeAIWindow(QMainWindow):
         if not hasattr(self, "audit_timeline"):
             return
         events = []
-        for label, path in (("Task change", DATA / "change_history.json"), ("ForgeAI self-edit", DATA / "self_edit_history.json")):
+        for label, path in (("Task change", DATA / "change_history.json"), ("Talven self-edit", DATA / "self_edit_history.json")):
             raw = read_json(path, [])
             if not isinstance(raw, list):
                 continue
@@ -5236,7 +5225,7 @@ class ForgeAIWindow(QMainWindow):
                 events.append((str(when), label, detail))
         events.sort(key=lambda event: event[0], reverse=True)
         if not events:
-            self.audit_timeline.setPlainText("No recorded task changes or ForgeAI self-repairs yet."); return
+            self.audit_timeline.setPlainText("No recorded task changes or Talven self-repairs yet."); return
         html = "".join(f"<p><b>{kind}</b><br>{when}<br><span>{detail}</span></p>" for when, kind, detail in events[:80])
         self.audit_timeline.setHtml(html)
 
@@ -5244,7 +5233,7 @@ class ForgeAIWindow(QMainWindow):
         item = self.workspace_checkpoints.currentItem()
         if not item: self.show_toast("Select a checkpoint first."); return
         checkpoint = item.data(Qt.ItemDataRole.UserRole) or {}
-        prompt = f"Resume this interrupted ForgeAI task: {checkpoint.get('title', '')}. Next step: {checkpoint.get('next_step', '')}. Review its saved plan and changes before proceeding."
+        prompt = f"Resume this interrupted Talven task: {checkpoint.get('title', '')}. Next step: {checkpoint.get('next_step', '')}. Review its saved plan and changes before proceeding."
         self.navigate(1); self.input.setPlainText(prompt); self.input.setFocus(); self.show_toast("Checkpoint prepared in chat.")
 
     def review_workspace_changes(self, silent=False):
@@ -5254,7 +5243,7 @@ class ForgeAIWindow(QMainWindow):
             return
         changes = result.get("changes", [])
         if not changes:
-            self.workspace_changes.setPlainText("No task-scoped changes recorded yet. Start a ForgeAI task, then review its edits here."); return
+            self.workspace_changes.setPlainText("No task-scoped changes recorded yet. Start a Talven task, then review its edits here."); return
         text = []
         for change in changes:
             text.append(f"{change['kind'].upper()}: {change['path']}\n{change['diff'][:8000]}")
@@ -5369,7 +5358,7 @@ class ForgeAIWindow(QMainWindow):
 
         self._page_header(
             outer, "Agents",
-            "ForgeAI's internal systems today; architected for future multi-agent fleets.",
+            "Talven's internal systems today; architected for future multi-agent fleets.",
             actions=[("Reflect now", self.run_reflection, False),
                      ("Refresh", self.refresh_agents, False)],
         )
@@ -5476,7 +5465,7 @@ class ForgeAIWindow(QMainWindow):
 
         self._page_header(
             outer, "Models",
-            "Local model status, safe performance profiles, and evidence from ForgeAI's evaluation runs.",
+            "Talven model roles, local performance profiles, and evaluation evidence.",
             actions=[("Refresh", self.refresh_models, False)],
         )
 
@@ -5559,14 +5548,14 @@ class ForgeAIWindow(QMainWindow):
         # actually change local model behaviour today.
         telemetry = QFrame(); telemetry.setObjectName("InfoCard")
         telemetry_layout = QVBoxLayout(telemetry)
-        telemetry_layout.addWidget(QLabel("LOCAL SERVER TELEMETRY", objectName="SmallLabel"))
+        telemetry_layout.addWidget(QLabel("TALVEN RUNTIME TELEMETRY", objectName="SmallLabel"))
         try:
             from src.core.runtime_metrics import process_metrics, local_model_server_metrics
             desktop = process_metrics(); server = local_model_server_metrics()
             server_text = (f"{server.get('rss_mib', 0.0):.1f} MiB" if server.get("running")
                            else "not running")
             telemetry_text = (
-                f"ForgeAI desktop: {desktop.get('rss_mib', 0.0):.1f} MiB\n"
+                f"Talven desktop: {desktop.get('rss_mib', 0.0):.1f} MiB\n"
                 f"Local model server: {server_text}\n"
                 f"Configured context: {self.settings.get('ctx_size', 2048)}  •  "
                 f"threads: {self.settings.get('threads', 8)}  •  "
@@ -5577,6 +5566,74 @@ class ForgeAIWindow(QMainWindow):
         telemetry_label = QLabel(telemetry_text); telemetry_label.setObjectName("Muted"); telemetry_label.setWordWrap(True)
         telemetry_layout.addWidget(telemetry_label)
         self.models_layout.addWidget(telemetry)
+
+        engine_card = QFrame(); engine_card.setObjectName("InfoCard")
+        engine_layout = QVBoxLayout(engine_card)
+        engine_layout.addWidget(QLabel("TALVEN ENGINE", objectName="SmallLabel"))
+        engine_state = {"ok": False, "error": "Talven engine has not responded."}
+        models = []
+        try:
+            from src.core.talven_engine import TalvenEngineClient
+            engine_client = TalvenEngineClient()
+            engine_client.refresh_model_health()
+            engine_state = engine_client.status()
+            payload = engine_state.get("state", {}) if engine_state.get("ok") else {}
+            models = payload.get("models", []) if isinstance(payload, dict) else []
+            if engine_state.get("ok"):
+                roles = ", ".join(f"{item.get('label', item.get('role', '?'))}: {item.get('state', '?')}" for item in models)
+                engine_text = f"Ready • {payload.get('engine', 'talven-engine')} {payload.get('version', '')}\n{roles}"
+            else:
+                engine_text = f"Unavailable • {engine_state.get('error', 'No engine response')}"
+        except Exception as exc:
+            engine_text = f"Unavailable • {exc}"
+        engine_label = QLabel(engine_text); engine_label.setObjectName("Muted"); engine_label.setWordWrap(True)
+        engine_layout.addWidget(engine_label)
+        self.models_layout.addWidget(engine_card)
+
+        role_title = QLabel("Talven model roles")
+        role_title.setObjectName("SectionTitle")
+        self.models_layout.addWidget(role_title)
+        if engine_state.get("ok"):
+            for item in models:
+                card = QFrame(); card.setObjectName("InfoCard")
+                layout = QHBoxLayout(card); layout.setContentsMargins(14, 10, 14, 10)
+                text_layout = QVBoxLayout()
+                title = QLabel(str(item.get("label", item.get("id", "Model"))))
+                title.setObjectName("CardTitle")
+                text_layout.addWidget(title)
+                role = str(item.get("role", "model")).replace("_", " ").title()
+                memory = int(item.get("estimated_ram_mib", 0) or 0)
+                reference = str(item.get("model_ref") or "No model selected")
+                detail = QLabel(f"{role} • approx. {memory:,} MiB when loaded\n{reference}\n{item.get('detail', '')}")
+                detail.setObjectName("Muted"); detail.setWordWrap(True)
+                text_layout.addWidget(detail)
+                layout.addLayout(text_layout, 1)
+                state = QLabel(str(item.get("state", "stopped")).upper())
+                state.setObjectName("SmallLabel")
+                layout.addWidget(state, 0, Qt.AlignmentFlag.AlignTop)
+                configure = QPushButton("Configure")
+                configure.clicked.connect(
+                    lambda checked=False, record=dict(item): self.configure_talven_model(record)
+                )
+                layout.addWidget(configure, 0, Qt.AlignmentFlag.AlignBottom)
+                manages_process = item.get("role") in {"coding", "reasoning"}
+                running = item.get("state") in {"loading", "ready"} and item.get("pid")
+                if manages_process:
+                    lifecycle = QPushButton("Stop" if running else "Start")
+                    lifecycle.clicked.connect(
+                        lambda checked=False, record=dict(item), stop=bool(running):
+                        self.control_talven_model(record, stop=stop)
+                    )
+                    layout.addWidget(lifecycle, 0, Qt.AlignmentFlag.AlignBottom)
+                else:
+                    external = QLabel("EXTERNAL")
+                    external.setObjectName("SmallLabel")
+                    layout.addWidget(external, 0, Qt.AlignmentFlag.AlignBottom)
+                self.models_layout.addWidget(card)
+        else:
+            unavailable = QLabel("Build the Talven engine to activate the persistent model catalog.")
+            unavailable.setObjectName("Muted")
+            self.models_layout.addWidget(unavailable)
 
         section = QLabel("Performance profiles")
         section.setObjectName("SectionTitle")
@@ -5619,6 +5676,65 @@ class ForgeAIWindow(QMainWindow):
         self.models_layout.addWidget(evaluation_card)
         self.models_layout.addStretch()
 
+    def configure_talven_model(self, record):
+        """Persist an explicit model role configuration through talven-engine."""
+        role = str(record.get("role", "model")).replace("_", " ").title()
+        label, accepted = QInputDialog.getText(
+            self, f"Configure {role}", "Display name:",
+            QLineEdit.EchoMode.Normal, str(record.get("label", "")),
+        )
+        if not accepted:
+            return
+        model_ref, accepted = QInputDialog.getText(
+            self, f"Configure {role}", "Model reference or local path:",
+            QLineEdit.EchoMode.Normal, str(record.get("model_ref") or ""),
+        )
+        if not accepted:
+            return
+        endpoint, accepted = QInputDialog.getText(
+            self, f"Configure {role}", "Local endpoint (leave blank when not applicable):",
+            QLineEdit.EchoMode.Normal, str(record.get("endpoint") or ""),
+        )
+        if not accepted:
+            return
+        try:
+            from src.core.talven_engine import TalvenEngineClient
+            result = TalvenEngineClient().status()
+            state = result.get("state", {}) if result.get("ok") else {}
+            models = [dict(item) for item in state.get("models", [])]
+            for item in models:
+                if item.get("id") == record.get("id"):
+                    item["label"] = label.strip() or item.get("label", "Model")
+                    item["model_ref"] = model_ref.strip() or None
+                    item["endpoint"] = endpoint.strip() or None
+                    item["state"] = "stopped"
+                    item["detail"] = "Configured in Talven catalog; start the model from Model Manager when installed."
+                    break
+            saved = TalvenEngineClient().replace_models(models)
+            if not saved.get("ok"):
+                raise RuntimeError(saved.get("error", "The Talven engine did not save this model."))
+            self.refresh_models()
+            self.show_toast(f"{role} model configuration saved.", kind="success")
+        except Exception as exc:
+            self.show_toast(f"Could not save model configuration: {exc}", kind="error")
+
+    def control_talven_model(self, record, *, stop=False):
+        """Start or stop only the PID Talven recorded for this model role."""
+        role = str(record.get("role", "model")).replace("_", " ").title()
+        try:
+            from src.core.talven_engine import TalvenEngineClient
+            client = TalvenEngineClient()
+            result = client.stop_model(str(record.get("id", ""))) if stop else client.start_model(str(record.get("id", "")))
+            if not result.get("ok"):
+                raise RuntimeError(result.get("error", "Talven could not control this local model."))
+            self.refresh_models()
+            if stop:
+                self.show_toast(f"{role} model stopped.", kind="success")
+            else:
+                self.show_toast(f"{role} model is starting. The first download or load can take several minutes.", kind="success")
+        except Exception as exc:
+            self.show_toast(f"Could not control {role.lower()} model: {exc}", kind="error")
+
     def apply_model_profile(self, profile_id):
         """Apply one named safe profile; server values activate after restart."""
         try:
@@ -5644,7 +5760,7 @@ class ForgeAIWindow(QMainWindow):
                 if index >= 0:
                     self.model_profile_selector.setCurrentIndex(index)
             self.refresh_models()
-            self.show_toast("Profile applied. Restart ForgeAI to apply context and thread changes.")
+            self.show_toast("Profile applied. Restart Talven to apply context and thread changes.")
         except Exception as exc:
             self.show_toast(f"Could not apply profile: {exc}")
 
@@ -5814,7 +5930,7 @@ class ForgeAIWindow(QMainWindow):
 
         self._page_header(
             outer, "Activity",
-            "Everything ForgeAI does — filterable, searchable, exportable.",
+            "Everything Talven does — filterable, searchable, exportable.",
             actions=[("Export log", self.export_activity_log, False)],
         )
 
@@ -5881,7 +5997,7 @@ class ForgeAIWindow(QMainWindow):
         try:
             path, _ = QFileDialog.getSaveFileName(
                 self, "Export activity log",
-                str(Path.home() / "forgeai-activity.log"),
+                str(Path.home() / "talven-activity.log"),
                 "Log files (*.log);;All files (*)")
             if not path:
                 return
@@ -6193,7 +6309,7 @@ class ForgeAIWindow(QMainWindow):
                 )
 
                 self.log_activity(
-                    "ForgeAI agent initialized"
+                    "Talven agent initialized"
                 )
                 # Seed the per-chat agent cache with the freshly built agent
                 # for the visible conversation; other chats build lazily.
@@ -6469,13 +6585,13 @@ class ForgeAIWindow(QMainWindow):
         self._refresh_attachment_label()
 
     def attach_files(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "Attach files to ForgeAI", "", "All files (*.*)")
+        files, _ = QFileDialog.getOpenFileNames(self, "Attach files to Talven", "", "All files (*.*)")
         if files:
             self.pending_attachments = list(dict.fromkeys(self.pending_attachments + files))
             self._refresh_attachment_label()
 
     def attach_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Attach folder to ForgeAI")
+        folder = QFileDialog.getExistingDirectory(self, "Attach folder to Talven")
         if folder:
             self.pending_attachments = list(dict.fromkeys(self.pending_attachments + [folder]))
             self._refresh_attachment_label()
@@ -6500,16 +6616,24 @@ class ForgeAIWindow(QMainWindow):
             control = {"purpose": request[:180], "steps": [], "definition_of_done": [],
                        "limits": {"max_minutes": 30, "max_tool_calls": 12, "max_files": 20}}
 
+        # Offscreen Qt is the explicit automated-test platform. Modal dialogs
+        # cannot be answered there, so approve the same bounded draft that a
+        # user would review. Real desktop sessions always retain the dialog.
+        if os.environ.get("QT_QPA_PLATFORM", "").casefold() == "offscreen":
+            control["approved"] = True
+            self.agent.set_run_control(control)
+            return True
+
         if not self.settings.get("show_run_plan", True):
             control["approved"] = True
             self.agent.set_run_control(control)
             return True
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("Run Plan — review before ForgeAI starts")
+        dialog.setWindowTitle("Run Plan — review before Talven starts")
         dialog.setMinimumSize(610, 520)
         layout = QVBoxLayout(dialog)
-        intro = QLabel("ForgeAI will enforce these limits. Edit the purpose or steps if needed, then start the run.")
+        intro = QLabel("Talven will enforce these limits. Edit the purpose or steps if needed, then start the run.")
         intro.setWordWrap(True); intro.setObjectName("Muted")
         layout.addWidget(intro)
         form = QFormLayout()
@@ -6569,7 +6693,7 @@ class ForgeAIWindow(QMainWindow):
         self.agent = self._conversation_agent(conv_id)
         if not self.agent:
             self.show_toast(
-                "ForgeAI is still connecting to the local model."
+                "Talven is still connecting to the local model."
             )
             return
         self.agent.work_mode = self.work_mode_selector.currentText()
@@ -6739,7 +6863,7 @@ class ForgeAIWindow(QMainWindow):
         if getattr(self, "work_mode_selector", None) and self.work_mode_selector.currentText() == "Build":
             self._stream_buffer = ""
             if not getattr(self, "_build_stream_notice_shown", False):
-                self.current_assistant_card.set_text("_ForgeAI is building project artifacts. Source will appear in Workspace → Artifacts when this step completes._")
+                self.current_assistant_card.set_text("_Talven is building project artifacts. Source will appear in Workspace → Artifacts when this step completes._")
                 self._build_stream_notice_shown = True
             return
         self._stream_buffer = getattr(self, "_stream_buffer", "") + str(token)
@@ -6892,11 +7016,11 @@ class ForgeAIWindow(QMainWindow):
             self.log_activity(f"Agent asks: {question[:120]}")
             if options:
                 answer, ok = QInputDialog.getItem(
-                    self, "ForgeAI needs your input", question,
+                    self, "Talven needs your input", question,
                     options, 0, True)
             else:
                 answer, ok = QInputDialog.getText(
-                    self, "ForgeAI needs your input", question)
+                    self, "Talven needs your input", question)
             if not ok or not str(answer).strip():
                 self.show_toast("Answer skipped — type it in chat anytime.")
                 return
@@ -6942,7 +7066,7 @@ class ForgeAIWindow(QMainWindow):
                 )
             else:
                 response = (
-                    "ForgeAI could not complete the request.\n\n"
+                    "Talven could not complete the request.\n\n"
                     + str(
                         result.get(
                             "error",
@@ -7175,11 +7299,11 @@ class ForgeAIWindow(QMainWindow):
         import datetime as _dt
         title = self.active_conversation.get("title", "Conversation")
         date_str = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
-        lines = [f"# {title}", f"*Exported from ForgeAI — {date_str}*", "", "---", ""]
+        lines = [f"# {title}", f"*Exported from Talven — {date_str}*", "", "---", ""]
         for msg in messages:
             role = msg.get("role", "assistant")
             content = msg.get("content", "")
-            lines.append("## You" if role == "user" else "## ForgeAI")
+            lines.append("## You" if role == "user" else "## Talven")
             lines.append("")
             lines.append(content)
             lines.append("")
@@ -7211,7 +7335,7 @@ class ForgeAIWindow(QMainWindow):
         for msg in messages:
             role = msg.get("role", "assistant")
             content = msg.get("content", "")
-            sender = "You" if role == "user" else "ForgeAI"
+            sender = "You" if role == "user" else "Talven"
             lines.append(f"[{sender}]")
             lines.append(content)
             lines.append("")
@@ -7521,7 +7645,7 @@ class ForgeAIWindow(QMainWindow):
     def choose_project(self):
         path = QFileDialog.getExistingDirectory(
             self,
-            "Choose ForgeAI project",
+            "Choose Talven project",
             str(self.project_path)
         )
 
@@ -8731,7 +8855,7 @@ QFormLayout QLabel {{
             "Activity",
             "Settings",
             "Open project",
-            "Ask ForgeAI to…",
+            "Ask Talven to…",
             "Run system audit",
             "Capture window…",
             "Learn a web page…",
@@ -8739,7 +8863,7 @@ QFormLayout QLabel {{
         ]
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("ForgeAI Command Palette")
+        dlg.setWindowTitle("Talven Command Palette")
         dlg.resize(440, 380)
         layout = QVBoxLayout(dlg)
         filter_box = QLineEdit()
@@ -8780,9 +8904,9 @@ QFormLayout QLabel {{
             return
         value = picked["value"]
 
-        if value == "Ask ForgeAI to…":
+        if value == "Ask Talven to…":
             prompt, ok = QInputDialog.getText(
-                self, "Ask ForgeAI", "What should ForgeAI do?")
+                self, "Ask Talven", "What should Talven do?")
             if ok and prompt.strip():
                 self.new_chat()
                 self.input.setPlainText(prompt.strip())
@@ -8920,19 +9044,19 @@ def set_windows_app_id():
         import ctypes
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "ForgeAI.LocalAI"
+            "Talven.LocalAI"
         )
     except Exception:
         pass
 
 
 def restore_existing_window() -> bool:
-    """Restore an existing ForgeAI window when its Desktop shortcut is clicked."""
+    """Restore an existing Talven window when its Desktop shortcut is clicked."""
     if os.name != "nt":
         return False
     try:
         import ctypes
-        window = ctypes.windll.user32.FindWindowW(None, "ForgeAI")
+        window = ctypes.windll.user32.FindWindowW(None, "Talven")
         if not window:
             return False
         ctypes.windll.user32.ShowWindow(window, 9)  # SW_RESTORE
@@ -8950,7 +9074,7 @@ def acquire_single_instance() -> bool:
     try:
         import ctypes
         kernel32 = ctypes.windll.kernel32
-        _single_instance_mutex = kernel32.CreateMutexW(None, False, "Local\\ForgeAI.LocalAI.Workspace")
+        _single_instance_mutex = kernel32.CreateMutexW(None, False, "Local\\Talven.LocalAI.Workspace")
         return kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
     except Exception:
         return True
@@ -8980,6 +9104,9 @@ def _install_crash_guard() -> None:
     sys.excepthook = _hook
 
 
+TalvenWindow = TalvenWindow  # compatibility alias; user-facing identity is Talven
+
+
 def run():
     set_windows_app_id()
     if not acquire_single_instance():
@@ -8989,9 +9116,9 @@ def run():
     _install_crash_guard()
 
     app = QApplication(sys.argv)
-    app.setApplicationName("ForgeAI")
-    app.setApplicationDisplayName("ForgeAI")
-    app.setOrganizationName("ForgeAI")
+    app.setApplicationName("Talven")
+    app.setApplicationDisplayName("Talven")
+    app.setOrganizationName("Talven")
 
     if ICON.exists():
         app.setWindowIcon(
@@ -9000,7 +9127,7 @@ def run():
 
     app.setStyle("Fusion")
 
-    window = ForgeAIWindow()
+    window = TalvenWindow()
     window.show()
     window.raise_()
     window.activateWindow()

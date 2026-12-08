@@ -1,5 +1,5 @@
 """
-ForgeAI Agent Skills Library.
+Talven Agent Skills Library.
 
 Allows the agent to create, store, and reuse reusable code patterns
 (skills). Skills are Python functions executed in a sandbox subprocess.

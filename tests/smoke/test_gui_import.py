@@ -1,6 +1,6 @@
 """
 Smoke test: verify the main GUI module imports cleanly
-and that the ForgeAIWindow class exists.
+and that the TalvenWindow class exists.
 """
 import sys
 import os
@@ -22,10 +22,10 @@ def _has_pyqt6():
 
 @pytest.mark.skipif(not _has_pyqt6(), reason="PyQt6 not installed")
 def test_gui_import():
-    """ForgeAIWindow and run() must be importable."""
-    from src.gui.main import ForgeAIWindow, run
+    """TalvenWindow and run() must be importable."""
+    from src.gui.main import TalvenWindow, run
 
-    assert ForgeAIWindow is not None
+    assert TalvenWindow is not None
     assert callable(run)
 
 

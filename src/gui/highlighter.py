@@ -1,5 +1,5 @@
 """
-ForgeAI Syntax Highlighter
+Talven Syntax Highlighter
 
 Converts markdown text to HTML with syntax-highlighted code blocks.
 Uses regex — no external dependencies.

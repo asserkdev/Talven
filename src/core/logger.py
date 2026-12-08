@@ -3,14 +3,14 @@ import sys
 from pathlib import Path
 
 
-LOG_FILE = Path(__file__).resolve().parents[2] / "forgeai.log"
+LOG_FILE = Path(__file__).resolve().parents[2] / "talven.log"
 
 
 def configure_logging(
     log_path: str = "",
     level: int = logging.INFO,
 ) -> logging.Logger:
-    """Configure ForgeAI application logging."""
+    """Configure Talven application logging."""
     path = Path(log_path) if log_path else LOG_FILE
 
     handlers = [
@@ -32,13 +32,13 @@ def configure_logging(
         force=True,
     )
 
-    return logging.getLogger("ForgeAI")
+    return logging.getLogger("Talven")
 
 
-def get_logger(name: str = "ForgeAI") -> logging.Logger:
-    """Get a named ForgeAI logger."""
+def get_logger(name: str = "Talven") -> logging.Logger:
+    """Get a named Talven logger."""
     return logging.getLogger(name)
 
 
 def log_task(task: dict) -> None:
-    logging.getLogger("ForgeAI.Task").info("Task: %s", task)
+    logging.getLogger("Talven.Task").info("Task: %s", task)

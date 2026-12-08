@@ -19,7 +19,7 @@ def main():
         config["database_path"]
     )
 
-    print("ForgeAI initialized.")
+    print("Talven initialized.")
     print(
         f"Database: {config['database_path']}"
     )

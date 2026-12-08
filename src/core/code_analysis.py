@@ -1,5 +1,5 @@
 """
-ForgeAI Code Analysis Tools
+Talven Code Analysis Tools
 
 Advanced code intelligence tools for the agent:
 - find_definition: locate where a symbol is defined

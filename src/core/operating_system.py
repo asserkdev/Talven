@@ -1,4 +1,4 @@
-"""ForgeAI's deterministic operating contract.
+"""Talven's deterministic operating contract.
 
 This module deliberately contains no model calls.  It gives every turn a
 stable lane, every tool invocation a small contract, and every completed tool
@@ -70,7 +70,7 @@ class OperatingSystem:
             "PLAN": "inspect and propose an ordered plan; do not change files",
             "BUILD": "inspect relevant files, make the smallest correct change, then verify it",
             "INVESTIGATE": "gather evidence first, then state conclusions and uncertainty",
-            "CONTROL": "report or update ForgeAI state precisely; do not invent state",
+            "CONTROL": "report or update Talven state precisely; do not invent state",
             "CONVERSE": "answer directly and use tools only when they add evidence",
         }
         return f"{lane} — {instructions[lane]}."

@@ -296,7 +296,7 @@ def test_run_python_flows():
     from src.core.agent import Agent
     from unittest.mock import MagicMock
     provider = MagicMock()
-    agent = Agent(provider, "forgeai", project_path=".", mode="developer", work_mode="Build")
+    agent = Agent(provider, "talven", project_path=".", mode="developer", work_mode="Build")
     ok = agent.execute_tool("run_python", {"code": "print(2 ** 10)"})
     assert ok["success"] is True and "1024" in ok["output"]
     assert agent.execute_tool("run_python", {"code": "raise ValueError('boom')"})["success"] is False
@@ -308,7 +308,7 @@ def test_calculate_sandbox():
     from src.core.agent import Agent
     from unittest.mock import MagicMock
     provider = MagicMock()
-    agent = Agent(provider, "forgeai", project_path=".", mode="developer", work_mode="Build")
+    agent = Agent(provider, "talven", project_path=".", mode="developer", work_mode="Build")
     assert agent.execute_tool("calculate", {"expression": "2 + 2"})["result"] == "4"
     assert agent.execute_tool("calculate", {"expression": "__import__('os')"})["success"] is False
     assert agent.execute_tool("calculate", {"expression": "open('x').read()"})["success"] is False

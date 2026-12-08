@@ -200,8 +200,8 @@ def test_task_prompt_context_is_scoped_to_its_conversation(tmp_path):
     assert "Chat B only" not in text
 
 
-def test_erase_forgeai_state_preserves_project_directory(tmp_path):
-    from src.core.user_data import erase_forgeai_state
+def test_erase_talven_state_preserves_project_directory(tmp_path):
+    from src.core.user_data import erase_talven_state
 
     projects = tmp_path / "projects"
     projects.mkdir()
@@ -212,7 +212,7 @@ def test_erase_forgeai_state_preserves_project_directory(tmp_path):
     nested.mkdir()
     (nested / "entry.txt").write_text("temporary", encoding="utf-8")
 
-    result = erase_forgeai_state(tmp_path)
+    result = erase_talven_state(tmp_path)
 
     assert result["errors"] == []
     assert "projects" in result["skipped"]

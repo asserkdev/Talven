@@ -1,5 +1,5 @@
 """
-Unit tests for ForgeAI LLM provider and URL normalization.
+Unit tests for Talven LLM provider and URL normalization.
 """
 import sys
 import os

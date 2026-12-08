@@ -1,4 +1,4 @@
-"""Shared fixtures for the ForgeAI evaluation suite (tests/eval/).
+"""Shared fixtures for the Talven evaluation suite (tests/eval/).
 
 Everything here is isolated: no test may touch the real data directory,
 the network (mocked where needed), or a display.
@@ -32,7 +32,7 @@ def agent_module(tmp_path, monkeypatch):
     """The agent module with all persistent paths redirected to tmp."""
     from src.core import agent as am
     monkeypatch.setattr(am, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(am, "MEMORY_FILE", tmp_path / "forgeai_memory.json")
+    monkeypatch.setattr(am, "MEMORY_FILE", tmp_path / "talven_memory.json")
     import src.core.task_manager as tm_mod
     monkeypatch.setattr(tm_mod, "TASKS_FILE", tmp_path / "tasks.json")
     monkeypatch.setattr(tm_mod, "GOALS_FILE", tmp_path / "goals.json")
@@ -44,10 +44,10 @@ def agent_module(tmp_path, monkeypatch):
 @pytest.fixture
 def eval_agent(agent_module, mock_provider, tmp_path):
     return agent_module.Agent(
-        mock_provider, "forgeai", project_path=str(tmp_path),
+        mock_provider, "talven", project_path=str(tmp_path),
         mode="developer", work_mode="Build")
 
 
 def make_eval_agent(am, provider, project_path, work_mode="Build", **kwargs):
-    return am.Agent(provider, "forgeai", project_path=str(project_path),
+    return am.Agent(provider, "talven", project_path=str(project_path),
                     mode="developer", work_mode=work_mode, **kwargs)

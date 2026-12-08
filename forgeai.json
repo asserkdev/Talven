@@ -1,9 +1,0 @@
-﻿{
-    "model_name":  "lmstudio-community/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
-    "server_host":  "127.0.0.1",
-    "server_port":  8080,
-    "context_size":  4096,
-    "max_tokens":  768,
-    "project_path":  ".",
-    "web_search_enabled":  true
-}

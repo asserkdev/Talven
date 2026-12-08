@@ -5,6 +5,12 @@
 venv/
 .env
 *.log
-data/forgeai.db
-data/forgeai.db-shm
-data/forgeai.db-wal
+
+# Local Talven state: chats, model catalog, backups, generated databases,
+# and user preferences are created at runtime and must never be published.
+data/*
+!data/.gitkeep
+.talven/
+
+# Rust compilation output
+talven-engine/target/

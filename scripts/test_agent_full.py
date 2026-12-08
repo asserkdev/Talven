@@ -1,10 +1,10 @@
 """
-ForgeAI Comprehensive Agent Test
+Talven Comprehensive Agent Test
 Tests the agent across: web development, bug finding, UI, backend, daily coding, architecture.
 Drives the real local model and reports scores.
 """
 import sys, os, time, pathlib, json, tempfile
-sys.path.insert(0, r"C:\Users\m\OneDrive\Desktop\forgeai")
+sys.path.insert(0, r"C:\Users\m\OneDrive\Desktop\talven")
 sys.stdout.reconfigure(encoding='utf-8')
 
 from src.llm.local_llm import LocalLLMProvider
@@ -12,7 +12,7 @@ from src.core.agent import Agent
 
 # ── Setup ──────────────────────────────────────────────────────────────────
 print("=" * 60)
-print("ForgeAI Autonomous Agent Test Suite")
+print("Talven Autonomous Agent Test Suite")
 print("=" * 60)
 print()
 
@@ -254,7 +254,7 @@ if (TEST_DIR / "utils" / "paginate.py").exists():
 
 # ── FINAL REPORT ─────────────────────────────────────────────────────────────
 print("\n" + "=" * 60)
-print("FORGEAI TEST RESULTS")
+print("TALVEN TEST RESULTS")
 print("=" * 60)
 
 total_score = sum(r["score"] for r in RESULTS)
@@ -272,7 +272,7 @@ print(f"Tests run: {len(RESULTS)}")
 
 # List created files
 print()
-print("Files created by ForgeAI:")
+print("Files created by Talven:")
 for f in sorted(TEST_DIR.rglob("*")):
     if f.is_file():
         rel = f.relative_to(TEST_DIR)

@@ -2,8 +2,8 @@ def test_project_brain_save_stays_outside_user_project(tmp_path):
     from src.core.project_brain import ProjectBrain
     path = ProjectBrain().save(str(tmp_path))
     assert path.exists()
-    assert ".forgeai" not in str(path.relative_to(tmp_path)) if path.is_relative_to(tmp_path) else True
-    assert not (tmp_path / ".forgeai").exists()
+    assert ".talven" not in str(path.relative_to(tmp_path)) if path.is_relative_to(tmp_path) else True
+    assert not (tmp_path / ".talven").exists()
 
 
 def test_project_profile_skips_huge_generated_tree(tmp_path):

@@ -1,9 +1,9 @@
 """
-Drive ForgeAI autonomously to improve the ForgeMarket website.
+Drive Talven autonomously to improve the ForgeMarket website.
 Uses the real local model. Reports what it actually writes.
 """
 import sys, time, pathlib
-sys.path.insert(0, r"C:\Users\m\OneDrive\Desktop\forgeai")
+sys.path.insert(0, r"C:\Users\m\OneDrive\Desktop\talven")
 sys.stdout.reconfigure(encoding='utf-8')
 
 from src.llm.local_llm import LocalLLMProvider
@@ -12,7 +12,7 @@ from src.core.agent import Agent
 PROJECT = pathlib.Path(r"C:\Users\m\OneDrive\Desktop\tests\website")
 
 print("=" * 60)
-print("ForgeAI Autonomous Website Improvement Test")
+print("Talven Autonomous Website Improvement Test")
 print(f"Project: {PROJECT}")
 print("=" * 60)
 

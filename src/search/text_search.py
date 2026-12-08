@@ -4,7 +4,7 @@ from typing import List, Dict
 EXCLUDED_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", ".pytest_cache",
     ".venv", "venv", "env", "node_modules", "runtime", "models",
-    "dist", "build", ".forgeai",
+    "dist", "build", ".talven",
 }
 SKIP_SUFFIXES = {
     ".exe", ".dll", ".so", ".dylib", ".bin", ".png", ".jpg", ".jpeg",

@@ -28,11 +28,11 @@ def test_audit_registry_none_factory_is_warning_not_critical():
 
 
 def test_erase_retries_and_reports(tmp_path):
-    from src.core.user_data import erase_forgeai_state
+    from src.core.user_data import erase_talven_state
     (tmp_path / "a.json").write_text("{}", encoding="utf-8")
     (tmp_path / "projects").mkdir()
     (tmp_path / "projects" / "keep.txt").write_text("x", encoding="utf-8")
-    result = erase_forgeai_state(tmp_path)
+    result = erase_talven_state(tmp_path)
     assert "a.json" in result["removed"]
     assert "projects" in result["skipped"]
     assert result["errors"] == []
@@ -71,7 +71,7 @@ def test_composer_chips_and_remove():
     from PyQt6.QtWidgets import QApplication
     import src.gui.main as m
     app = QApplication.instance() or QApplication([])
-    win = m.ForgeAIWindow()
+    win = m.TalvenWindow()
     win.show()
     win.navigate(1)
     from PyQt6.QtWidgets import QApplication as _QA
@@ -98,7 +98,7 @@ def test_delete_all_chats_flow(tmp_path, monkeypatch):
     import src.gui.main as m
     monkeypatch.setattr(m, "CONVERSATIONS_FILE", tmp_path / "conversations.json")
     app = QApplication.instance() or QApplication([])
-    win = m.ForgeAIWindow()
+    win = m.TalvenWindow()
     try:
         win.conversations = [{"id": "1", "title": "A", "messages": []},
                              {"id": "2", "title": "B", "messages": []}]
@@ -117,7 +117,7 @@ def test_toast_kind_autoclassify():
     from PyQt6.QtWidgets import QApplication
     import src.gui.main as m
     app = QApplication.instance() or QApplication([])
-    win = m.ForgeAIWindow()
+    win = m.TalvenWindow()
     try:
         errors = []
         shown = []
@@ -150,7 +150,7 @@ def test_new_settings_wired():
     from PyQt6.QtWidgets import QApplication
     import src.gui.main as m
     app = QApplication.instance() or QApplication([])
-    win = m.ForgeAIWindow()
+    win = m.TalvenWindow()
     try:
         for key in ("run_budget_hours", "max_continuations", "stall_limit",
                     "keep_backups", "notify_sound", "confirm_bulk_delete",
@@ -161,7 +161,7 @@ def test_new_settings_wired():
         from unittest.mock import MagicMock
         from src.core.agent import Agent
         provider = MagicMock()
-        agent = Agent(provider, "forgeai", project_path=".", recall_limit=3)
+        agent = Agent(provider, "talven", project_path=".", recall_limit=3)
         assert agent.recall_limit == 3
         # bulk delete can skip confirmation
         win.settings["confirm_bulk_delete"] = False

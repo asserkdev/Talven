@@ -13,7 +13,7 @@ def test_file_create_and_read(tmp_path: Path):
         None,
         {
             "path": "hello.txt",
-            "content": "hello ForgeAI",
+            "content": "hello Talven",
         },
         project_path=str(tmp_path),
     )
@@ -31,7 +31,7 @@ def test_file_create_and_read(tmp_path: Path):
     )
 
     assert result["success"] is True
-    assert result["content"] == "hello ForgeAI"
+    assert result["content"] == "hello Talven"
 
 
 def test_path_escape_is_blocked(tmp_path: Path):

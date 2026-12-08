@@ -1,10 +1,10 @@
-"""Create ForgeAI desktop shortcut."""
+"""Create Talven desktop shortcut."""
 import pathlib, os, sys, shutil
 
-PROJECT = pathlib.Path("C:/Users/m/OneDrive/Desktop/forgeai")
+PROJECT = pathlib.Path("C:/Users/m/OneDrive/Desktop/talven")
 DESKTOP = pathlib.Path("C:/Users/m/OneDrive/Desktop")
-LAUNCH  = PROJECT / "launch_forgeai_gui.pyw"
-ICON    = PROJECT / "assets" / "forgeai.ico"
+LAUNCH  = PROJECT / "launch_talven_gui.pyw"
+ICON    = PROJECT / "assets" / "talven.ico"
 
 # Find pythonw.exe
 local = os.environ.get("LOCALAPPDATA", "")
@@ -28,17 +28,18 @@ print(f"Icon:   {ICON}")
 try:
     import win32com.client
     shell = win32com.client.Dispatch("WScript.Shell")
-    lnk = DESKTOP / "ForgeAI.lnk"
+    lnk = DESKTOP / "Talven.lnk"
     sc = shell.CreateShortCut(str(lnk))
     sc.TargetPath = str(pythonw)
     arg = chr(34) + str(LAUNCH) + chr(34)
     sc.Arguments = arg
     sc.WorkingDirectory = str(PROJECT)
-    sc.IconLocation = str(ICON)
-    sc.Description = "ForgeAI - Local AI Development Workspace"
+    if ICON.exists():
+        sc.IconLocation = str(ICON)
+    sc.Description = "Talven - Local AI Development Workspace"
     sc.Save()
     print(f"Shortcut created: {lnk}")
 except ImportError:
-    dst = DESKTOP / "ForgeAI.vbs"
-    shutil.copy2(str(PROJECT / "ForgeAI.vbs"), str(dst))
+    dst = DESKTOP / "Talven.vbs"
+    shutil.copy2(str(PROJECT / "Talven.vbs"), str(dst))
     print(f"Copied VBS launcher to desktop: {dst}")

@@ -1,4 +1,4 @@
-"""Local reusable task playbooks for common ForgeAI development workflows."""
+"""Local reusable task playbooks for common Talven development workflows."""
 from __future__ import annotations
 
 import json

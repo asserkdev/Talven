@@ -1,0 +1,41 @@
+name: Talven CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Python and Rust verification
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip; python -m pip install -r requirements.txt
+
+      - name: Check Python syntax
+        run: python -m compileall -q src scripts tests launch_talven_gui.pyw talven.py talven_diagnostics.py
+
+      - name: Run Python tests
+        run: python -m pytest tests -q
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path talven-engine/Cargo.toml --check
+
+      - name: Run Rust tests
+        run: cargo test --manifest-path talven-engine/Cargo.toml

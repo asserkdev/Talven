@@ -1,4 +1,4 @@
-"""A durable, user-owned project brief that is injected into ForgeAI context."""
+"""A durable, user-owned project brief that is injected into Talven context."""
 from __future__ import annotations
 
 import json

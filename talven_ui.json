@@ -1,0 +1,7 @@
+﻿{
+  "name": "Talven",
+  "display_name": "Talven — Local AI Workspace",
+  "launcher": "launch_talven_gui.pyw",
+  "ui": "premium-desktop",
+  "console": false
+}

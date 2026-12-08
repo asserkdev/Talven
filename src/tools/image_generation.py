@@ -77,7 +77,7 @@ class ImageGenerationTool:
         api_key = str(settings.get("api_key", "")).strip()
         endpoint = str(settings.get("endpoint", "")).strip().rstrip("/") or "https://api.openai.com/v1"
         if not api_key:
-            return {"success": False, "error": "An OpenAI Images API key is required in Settings before ForgeAI can generate an image."}
+            return {"success": False, "error": "An OpenAI Images API key is required in Settings before Talven can generate an image."}
         try:
             response = requests.post(
                 f"{endpoint}/images/generations",
@@ -106,10 +106,10 @@ class ImageGenerationTool:
             destination.mkdir(parents=True, exist_ok=True)
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             safe_preset = re.sub(r"[^a-z0-9_-]", "-", preset.lower()) or "image"
-            output = destination / f"forgeai-{safe_preset}-{stamp}.png"
+            output = destination / f"talven-{safe_preset}-{stamp}.png"
             output.write_bytes(raw)
         except OSError as exc:
-            return {"success": False, "error": f"ForgeAI generated the image but could not save it: {exc}"}
+            return {"success": False, "error": f"Talven generated the image but could not save it: {exc}"}
         return {"success": True, "message": f"Generated with {provider}.", "path": str(output), "provider": provider}
 
     @staticmethod
@@ -122,7 +122,7 @@ class ImageGenerationTool:
         }
         if any(value for value in configured.values()):
             return configured
-        settings_path = Path(__file__).resolve().parents[2] / "data" / "forgeai_settings.json"
+        settings_path = Path(__file__).resolve().parents[2] / "data" / "talven_settings.json"
         try:
             stored = json.loads(settings_path.read_text(encoding="utf-8"))
             return {"provider": stored.get("image_provider"), "endpoint": stored.get("image_endpoint"), "api_key": stored.get("image_api_key")}

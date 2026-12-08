@@ -1,5 +1,5 @@
 """
-Unit tests for ForgeAI conversation and settings persistence.
+Unit tests for Talven conversation and settings persistence.
 """
 import sys
 import os
@@ -97,7 +97,7 @@ def test_conversation_delete(tmp_path):
 
 
 # ---------------------------------------------------------------
-# Settings persistence (data/forgeai_settings.json)
+# Settings persistence (data/talven_settings.json)
 # ---------------------------------------------------------------
 
 def test_settings_write_and_read(tmp_path):
@@ -153,14 +153,14 @@ def test_settings_atomic_write(tmp_path):
 
 
 # ---------------------------------------------------------------
-# Memory persistence (data/forgeai_memory.json)
+# Memory persistence (data/talven_memory.json)
 # ---------------------------------------------------------------
 
 def test_memory_write_and_read(tmp_path):
     path = tmp_path / "memory.json"
 
     memory = [
-        {"text": "ForgeAI is a local AI workspace.", "created": time.time()},
+        {"text": "Talven is a local AI workspace.", "created": time.time()},
         {"text": "Uses Qwen3 4B model.", "created": time.time()},
     ]
 
@@ -169,4 +169,4 @@ def test_memory_write_and_read(tmp_path):
     loaded = read_json(path, [])
 
     assert len(loaded) == 2
-    assert "ForgeAI" in loaded[0]["text"]
+    assert "Talven" in loaded[0]["text"]

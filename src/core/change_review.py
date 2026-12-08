@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 
-EXCLUDED = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "runtime", "models", ".forgeai"}
+EXCLUDED = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "runtime", "models", ".talven"}
 MAX_FILE_BYTES = 1_000_000
 
 
@@ -66,7 +66,7 @@ class ChangeSet:
         return restored
 
     def save_audit(self, data_path: Path | None = None) -> Path:
-        path = data_path or self.project_path / ".forgeai" / "change_history.json"
+        path = data_path or self.project_path / ".talven" / "change_history.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         try: history = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError): history = []

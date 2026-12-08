@@ -186,10 +186,10 @@ def _scripted_agent(tmp_path, monkeypatch, work_mode="Build"):
          "Let me proceed with the first artifact."])
     provider.is_simple_request.return_value = False
     monkeypatch.setattr(am, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(am, "MEMORY_FILE", tmp_path / "forgeai_memory.json")
+    monkeypatch.setattr(am, "MEMORY_FILE", tmp_path / "talven_memory.json")
     monkeypatch.setattr(tm_mod, "TASKS_FILE", tmp_path / "tasks.json")
     monkeypatch.setattr(tm_mod, "GOALS_FILE", tmp_path / "goals.json")
-    agent = am.Agent(provider, "forgeai", project_path=str(tmp_path),
+    agent = am.Agent(provider, "talven", project_path=str(tmp_path),
                      mode="developer", work_mode=work_mode)
     # Missions create goals/subtasks: point them at the temp dir too, or the
     # run writes into the user's real data/tasks.json.

@@ -75,7 +75,7 @@ def test_recall_capped_at_ten(agent):
 
 def test_remember_kind_flows_to_categories(agent, tmp_path, agent_module):
     agent.execute_tool("remember", {"text": "always run tests first", "kind": "Workflows"})
-    mems = json.loads((tmp_path / "forgeai_memory.json").read_text(encoding="utf-8"))
+    mems = json.loads((tmp_path / "talven_memory.json").read_text(encoding="utf-8"))
     assert mems[0]["kind"] == "Workflows"
 
 
@@ -93,15 +93,15 @@ def test_memory_disabled_end_to_end(agent_module, mock_provider, tmp_path):
 # ── Corruption handling (8) ────────────────────────────────────────────
 
 def test_corrupt_store_starts_empty(tmp_path, agent_module):
-    (tmp_path / "forgeai_memory.json").write_text("{corrupt!", encoding="utf-8")
+    (tmp_path / "talven_memory.json").write_text("{corrupt!", encoding="utf-8")
     from src.core import agent as am
-    mems = am._load_json(tmp_path / "forgeai_memory.json", [])
+    mems = am._load_json(tmp_path / "talven_memory.json", [])
     assert mems == []
 
 
 def test_malformed_entries_ignored_by_audit(tmp_path):
     (tmp_path / "data").mkdir(exist_ok=True)
-    (tmp_path / "data" / "forgeai_memory.json").write_text(
+    (tmp_path / "data" / "talven_memory.json").write_text(
         json.dumps([{"text": "ok"}, {"nope": 1}, "string", None]), encoding="utf-8")
     from src.core.audit import SelfAudit
     report = SelfAudit(project_root=tmp_path, settings={}).run()
@@ -131,7 +131,7 @@ def test_recall_case_insensitive(agent):
 
 
 def test_memory_category_matrix():
-    # Mirrors ForgeAIWindow._memory_category keyword rules.
+    # Mirrors TalvenWindow._memory_category keyword rules.
     cases = {
         "I prefer dark mode always": "Preferences",
         "workflow for hotfix releases": "Workflows",
@@ -172,13 +172,13 @@ def test_recall_limit_respected():
     from unittest.mock import MagicMock
     from src.core.agent import Agent
     provider = MagicMock()
-    agent = Agent(provider, "forgeai", project_path=".", recall_limit=3)
+    agent = Agent(provider, "talven", project_path=".", recall_limit=3)
     assert agent.recall_limit == 3
 
 
 def test_remember_defaults_kind_to_fact(agent, tmp_path):
     agent.execute_tool("remember", {"text": "plain fact here"})
-    mems = json.loads((tmp_path / "forgeai_memory.json").read_text(encoding="utf-8"))
+    mems = json.loads((tmp_path / "talven_memory.json").read_text(encoding="utf-8"))
     assert mems[0]["kind"] == "fact"
 
 
