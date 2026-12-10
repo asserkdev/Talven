@@ -23,3 +23,11 @@ def test_coach_flags_failed_tool_and_deleted_file(tmp_path):
     assert review["verdict"] == "review"
     assert "Deleted: important.py" in review["differences"]
     assert review["evidence"]["failed_tool_count"] == 1
+
+
+def test_coach_preserves_a_compact_action_trail(tmp_path):
+    coach = Coach(CoachReviewStore(tmp_path / "reviews.json"))
+    action = coach.assess_action("calculate", {"expression": "2 + 2"}, {"success": True}, "automatic")
+    review = coach.review(request="calculate", validation={"passed": True}, completion={"state": "complete"}, actions=[action])
+    assert review["actions"][0]["status"] == "completed"
+    assert review["evidence"]["action_count"] == 1

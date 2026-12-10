@@ -61,6 +61,18 @@ class Coach:
     def __init__(self, store: CoachReviewStore | None = None) -> None:
         self.store = store or CoachReviewStore()
 
+    @staticmethod
+    def assess_action(name: str, inputs: Dict[str, Any], result: Dict[str, Any], policy: str = "unknown") -> Dict[str, Any]:
+        """Make a compact, factual assessment of one attempted tool action."""
+        success = bool(result.get("success", False))
+        error = str(result.get("error", "")).strip()
+        return {
+            "tool": str(name), "policy": str(policy), "success": success,
+            "status": "completed" if success else "blocked" if error else "failed",
+            "input_keys": sorted(str(key) for key in inputs.keys())[:20] if isinstance(inputs, dict) else [],
+            "error": error[:300], "created": _now(),
+        }
+
     def review(
         self,
         *,
@@ -71,10 +83,12 @@ class Coach:
         validation: Dict[str, Any] | None = None,
         completion: Dict[str, Any] | None = None,
         stopped: bool = False,
+        actions: Iterable[Dict[str, Any]] = (),
     ) -> Dict[str, Any]:
         actual_changes = [item for item in changes if isinstance(item, dict)]
         actual_artifacts = sorted({str(path) for path in artifacts if str(path).strip()})
         results = [item for item in tool_results if isinstance(item, dict)]
+        action_records = [item for item in actions if isinstance(item, dict)][-100:]
         validation = validation if isinstance(validation, dict) else {}
         completion = completion if isinstance(completion, dict) else {}
 
@@ -129,6 +143,7 @@ class Coach:
             "change_count": len(actual_changes),
             "artifact_count": len(actual_artifacts),
             "tool_count": len(results),
+            "action_count": len(action_records),
             "failed_tool_count": len(failed_tools),
             "validation_passed": validation_passed,
             "completion_state": completion_state or "unknown",
@@ -138,5 +153,6 @@ class Coach:
             "verdict": verdict, "severity": severity, "summary": summary,
             "reasons": reasons, "differences": differences[:100], "evidence": evidence,
             "artifacts": actual_artifacts[:100], "stopped": bool(stopped),
+            "actions": action_records,
         }
         return self.store.save(review)

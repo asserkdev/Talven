@@ -51,7 +51,7 @@ from src.core.project_brain import ProjectBrain
 from src.core.attachments import AttachmentContext
 from src.core.operating_system import OperatingSystem, evidence_summary
 from src.core.evaluation_lab import EvaluationStore
-from src.core.coach import Coach
+from src.core.coach import Coach, CoachReviewStore
 from src.core.simulation import PlanSimulator
 from src.llm.provider import LLMProvider
 from src.search.context_selector import ContextSelector
@@ -609,8 +609,9 @@ class Agent:
         self.evaluations = EvaluationStore(DATA_DIR / "evaluations.json")
         # Coach decisions are deterministic and evidence-first.  A future
         # reasoning model may explain them, but cannot replace the record.
-        self.coach = Coach()
+        self.coach = Coach(CoachReviewStore(DATA_DIR / "coach_reviews.json"))
         self.last_coach_review: Dict[str, Any] = {}
+        self.coach_actions: List[Dict[str, Any]] = []
         self.simulator = PlanSimulator(self.capabilities)
 
         # Modular autonomous systems (all project-agnostic; project
@@ -1128,11 +1129,17 @@ class Agent:
         self._record_trace(f"Tool requested: {name}", "tool")
         blocked = self.operating_system.preflight(name, inputs, self.work_mode)
         if blocked is not None:
+            self.coach_actions.append(self.coach.assess_action(
+                name, inputs, blocked, self.capabilities.decision(name)))
+            self.coach_actions = self.coach_actions[-100:]
             self._evidence.append(self.operating_system.evidence(name, blocked))
             self._record_trace(f"Tool blocked: {name} — {blocked.get('error', '')}", "tool")
             return blocked
         result = self._execute_tool_raw(name, inputs)
         if isinstance(result, dict):
+            self.coach_actions.append(self.coach.assess_action(
+                name, inputs, result, self.capabilities.decision(name)))
+            self.coach_actions = self.coach_actions[-100:]
             evidence = self.operating_system.evidence(name, result)
             result.setdefault("evidence", evidence)
             self._evidence.append(evidence)
@@ -2596,6 +2603,9 @@ class Agent:
 
         # Fresh working memory for this task
         self._execution_trace = []
+        # The completed review keeps its own persisted action trail. Start a
+        # fresh trail here so the next review represents this run only.
+        self.coach_actions = []
         self._record_trace("Run started", "lifecycle")
         self.working_mem.clear(clean[:40])
         self.session_state.start_task(clean, self._active_conversation_id)
@@ -3222,6 +3232,7 @@ class Agent:
                 validation=validation,
                 completion=completion,
                 stopped=was_stopped,
+                actions=self.coach_actions,
             )
 
             # Workflow engine: remember successful tool chains for reuse.

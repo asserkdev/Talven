@@ -169,6 +169,18 @@ def test_agent_streamed_response_is_not_sentence_truncated(tmp_path):
     assert result["response"] == response
 
 
+def test_agent_records_coach_action_for_every_tool_invocation(tmp_path):
+    from src.core.agent import Agent
+
+    agent = Agent(make_mock_provider(), project_id=1, project_path=str(tmp_path), work_mode="Ask")
+    result = agent.execute_tool("calculate", {"expression": "2 + 2"})
+
+    assert result["success"] is True
+    assert agent.coach_actions[-1]["tool"] == "calculate"
+    assert agent.coach_actions[-1]["status"] == "completed"
+    assert agent.coach_actions[-1]["policy"] == "automatic"
+
+
 def test_streamed_run_returns_its_completion_contract(tmp_path):
     from src.core.agent import Agent
 

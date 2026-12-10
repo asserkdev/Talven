@@ -4849,6 +4849,11 @@ class TalvenWindow(QMainWindow):
                 evidence = review.get("evidence", {})
                 lines.append("Evidence: " + ", ".join(
                     f"{key.replace('_', ' ')}={value}" for key, value in evidence.items()))
+                actions = review.get("actions", [])
+                if actions:
+                    lines.append("Recent Coach action trail:")
+                    for action in actions[-8:]:
+                        lines.append(f"  [{str(action.get('status', '?')).upper()}] {action.get('tool', '?')} ({action.get('policy', '?')})")
             else:
                 lines.append("No completed-run Coach review yet.")
             lines.extend(["", "EVALUATION LAB", "=" * 56])
