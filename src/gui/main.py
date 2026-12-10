@@ -89,7 +89,9 @@ def _get_api_base(settings: dict) -> str:
 
 MODEL_REPO = "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:q5_k_m"
 
-ICON = ASSETS / "talven.ico"
+# One transparent source mark is used throughout Talven's own UI.  A Windows
+# shortcut will use an ICO derivative of the same mark at release time.
+ICON = ASSETS / "talven-logo.png"
 _single_instance_mutex = None
 
 PROJECT_TEMPLATES = {
