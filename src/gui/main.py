@@ -4559,6 +4559,18 @@ class TalvenWindow(QMainWindow):
         evaluation_layout.addLayout(evaluation_actions)
         tabs.addTab(evaluation_tab, "Evaluations")
 
+        simulation_tab = QWidget(); simulation_layout = QVBoxLayout(simulation_tab)
+        simulation_help = QLabel("Preview a simple request without running commands, changing files, controlling apps, or contacting a service. Talven marks every step that needs review or confirmation.")
+        simulation_help.setObjectName("Muted"); simulation_help.setWordWrap(True)
+        simulation_layout.addWidget(simulation_help)
+        self.simulation_request = QTextEdit(); self.simulation_request.setPlaceholderText("Example: Run the tests, then inspect the project profile")
+        self.simulation_request.setMaximumHeight(100); simulation_layout.addWidget(self.simulation_request)
+        self.simulation_result = QTextEdit(); self.simulation_result.setReadOnly(True); self.simulation_result.setObjectName("TerminalOutput")
+        simulation_layout.addWidget(self.simulation_result, 1)
+        simulate_button = QPushButton("Simulate safely"); simulate_button.setObjectName("PrimaryButton"); simulate_button.clicked.connect(self.run_workspace_simulation)
+        simulation_layout.addWidget(simulate_button)
+        tabs.addTab(simulation_tab, "Simulation")
+
         changes_tab = QWidget(); changes_layout = QVBoxLayout(changes_tab)
         self.workspace_changes = QTextBrowser(); self.workspace_changes.setObjectName("MessageText")
         changes_layout.addWidget(self.workspace_changes, 1)
@@ -4883,6 +4895,22 @@ class TalvenWindow(QMainWindow):
         except Exception as exc:
             if hasattr(self, "workspace_evaluation_result"):
                 self.workspace_evaluation_result.setPlainText(f"Evaluation scenarios unavailable: {exc}")
+
+    def run_workspace_simulation(self):
+        request = self.simulation_request.toPlainText().strip() if hasattr(self, "simulation_request") else ""
+        if not request:
+            self.show_toast("Describe the task to simulate first."); return
+        result = self._workspace_agent_tool("simulate_plan", {"request": request})
+        if not result.get("success"):
+            self.simulation_result.setPlainText(result.get("error", "Simulation could not be prepared.")); return
+        summary = result.get("summary", {})
+        lines = ["DRY RUN — NOTHING WAS EXECUTED", "=" * 56,
+                 f"Steps: {summary.get('total', 0)} • Ready: {summary.get('ready', 0)} • Review/confirm: {summary.get('approval_required', 0)} • Blocked: {summary.get('blocked', 0)}"]
+        for step in result.get("steps", []):
+            lines.append(f"[{str(step.get('status', '?')).upper()}] {step.get('position')}. {step.get('description')}")
+        for requirement in result.get("requirements", []):
+            lines.append(f"\nReview note: {requirement}")
+        self.simulation_result.setPlainText("\n".join(lines))
 
     def save_workspace_evaluation(self):
         """Create a reusable local scenario from the Evaluation Lab editor."""

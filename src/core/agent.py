@@ -52,6 +52,7 @@ from src.core.attachments import AttachmentContext
 from src.core.operating_system import OperatingSystem, evidence_summary
 from src.core.evaluation_lab import EvaluationStore
 from src.core.coach import Coach
+from src.core.simulation import PlanSimulator
 from src.llm.provider import LLMProvider
 from src.search.context_selector import ContextSelector
 from src.search.text_search import text_search
@@ -610,6 +611,7 @@ class Agent:
         # reasoning model may explain them, but cannot replace the record.
         self.coach = Coach()
         self.last_coach_review: Dict[str, Any] = {}
+        self.simulator = PlanSimulator(self.capabilities)
 
         # Modular autonomous systems (all project-agnostic; project
         # knowledge lives in memory, stores, and files — never in logic).
@@ -635,6 +637,7 @@ class Agent:
                 "run_python", "search_files", "diff_file", "read_url",
                 "summarize", "self_edit", "find_definition", "find_usages",
                 "project_profile", "release_check", "review_changes", "rollback_changes", "list_capabilities",
+                "simulate_plan",
                 "desktop_operator",
                 "project_health",
                 "get_file_structure", "sub_agents", "hash_password", "verify_password", "generate_secret", "check_vulnerabilities", "generate_jwt", "query_knowledge", "git_commit", "git_branch", "git_push", "github_create_repo", "github_create_pr",
@@ -654,6 +657,7 @@ class Agent:
                 "review_changes":   "Show files and diffs changed during the current task. Input: {}",
                 "rollback_changes": "Restore selected files from this task's starting snapshot. Input: {paths?}",
                 "list_capabilities": "List Talven actions and their safety/review policy. Input: {category?}",
+                "simulate_plan": "Preview a supplied tool plan or a simple local request plan without executing it. Input: {plan?: [{tool, inputs}], request?: string}",
                 "desktop_operator": "Operate any visible Windows app: discover installed apps, launch by name, manage windows (focus/maximize/minimize/close/move/resize), click, drag, scroll, type Unicode text, press any key or hotkey, screenshot, clipboard, wait, run Blender Python scripts, and drive Chrome/Edge browsers (navigate, click, type, evaluate JS, screenshot, tabs) via the DevTools protocol. Inspect visible windows first and target exactly one returned title. Never use terminals, credential prompts, or security apps.",
                 "project_health": "Run detected tests, lint, and build checks, then report an evidence-based health score and TODO count. Input: {}",
                 "get_time":         "Get current date/time. Input: {}",
@@ -1156,7 +1160,7 @@ class Agent:
         if not isinstance(inputs, dict):
             inputs = {}
         if self.work_mode in {"Ask", "Plan", "Review"}:
-            read_only = {"read_file", "list_files", "search", "web_search", "project_profile", "project_health", "release_check", "review_changes", "list_capabilities", "read_url", "summarize", "calculate", "get_time", "search_files", "diff_file", "find_definition", "find_usages", "get_file_structure", "query_knowledge", "list_tasks", "list_goals", "list_skills", "developer", "system", "status", "ask_user", "decide", "learn_url", "git", "request_mode_switch", "request_user_input"}
+            read_only = {"read_file", "list_files", "search", "web_search", "project_profile", "project_health", "release_check", "review_changes", "list_capabilities", "simulate_plan", "read_url", "summarize", "calculate", "get_time", "search_files", "diff_file", "find_definition", "find_usages", "get_file_structure", "query_knowledge", "list_tasks", "list_goals", "list_skills", "developer", "system", "status", "ask_user", "decide", "learn_url", "git", "request_mode_switch", "request_user_input"}
             if name not in read_only:
                 return {"success": False, "error": f"{name} is unavailable in {self.work_mode} mode. Switch to Build to make changes."}
             # terminate changes machine state: Build-only even though the
@@ -1179,6 +1183,7 @@ class Agent:
         if name == "review_changes":  return self._t_review_changes(inputs)
         if name == "rollback_changes":return self._t_rollback_changes(inputs)
         if name == "list_capabilities": return self._t_list_capabilities(inputs)
+        if name == "simulate_plan": return self._t_simulate_plan(inputs)
         if name == "project_health": return ProjectHealth().assess(self.project_path)
         if name == "self_edit":      return self._t_self_edit(inputs)
         if name == "sub_agents":     return self._t_sub_agents(inputs)
@@ -1300,6 +1305,21 @@ class Agent:
     def _t_list_capabilities(self, inputs: Dict) -> Dict:
         category = str(inputs.get("category", ""))
         return {"success": True, "capabilities": self.capabilities.describe() if not category else [item.__dict__ for item in self.capabilities.list(category)]}
+
+    def _t_simulate_plan(self, inputs: Dict) -> Dict:
+        """Preview a plan. This function deliberately never executes tools."""
+        proposed = inputs.get("plan")
+        if not isinstance(proposed, list):
+            request = str(inputs.get("request", "")).strip()
+            if not request:
+                return {"success": False, "error": "Provide a request or a list of planned tool steps."}
+            proposed = self._fast_plan(request)
+            if not proposed:
+                return {"success": True, "executed": False, "steps": [],
+                        "summary": {"total": 0, "ready": 0, "approval_required": 0, "blocked": 0, "mutating": 0},
+                        "requirements": ["Talven could not derive a deterministic local plan. Provide explicit tool steps to simulate."],
+                        "safe_to_run_automatically": False}
+        return self.simulator.simulate(proposed)
 
     def _t_run_python(self, inputs: Dict) -> Dict:
         code = inputs.get("code", "").strip()

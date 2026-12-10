@@ -44,6 +44,7 @@ class CapabilityRegistry:
 
 
 DEFAULT_CAPABILITIES = (
+    Capability("simulate_plan", "Preview a plan without executing any step", "automatic", "planning"),
     Capability("read_file", "Read project files", "automatic", "project"),
     Capability("search_files", "Search project source", "automatic", "project"),
     Capability("write_file", "Write project files", "review", "project"),
