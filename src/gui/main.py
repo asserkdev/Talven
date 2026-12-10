@@ -3449,6 +3449,17 @@ class TalvenWindow(QMainWindow):
         self.model_profile_selector.setMaximumWidth(105)
         toolbar.addWidget(self.model_profile_selector)
 
+        self.model_role_selector = QComboBox()
+        self.model_role_selector.addItem("Coding", "coding")
+        self.model_role_selector.addItem("Reasoning", "reasoning")
+        saved_role = self.settings.get("chat_model_role", "coding")
+        self.model_role_selector.setCurrentIndex(max(self.model_role_selector.findData(saved_role), 0))
+        self.model_role_selector.setToolTip(
+            "Coding uses Talven's Qwen endpoint. Reasoning uses Phi-4 only after its Models card reports READY."
+        )
+        self.model_role_selector.setMaximumWidth(105)
+        toolbar.addWidget(self.model_role_selector)
+
         toolbar.addStretch()
 
         self.perf_label = QLabel("")
@@ -4810,6 +4821,24 @@ class TalvenWindow(QMainWindow):
                 if item.get("error"):
                     line += f"\n  error: {item['error']}"
                 lines.append(line)
+            lines.extend(["", "COACH REVIEW", "=" * 56])
+            review = getattr(agent, "last_coach_review", {}) if agent else {}
+            if not review:
+                try:
+                    from src.core.coach import CoachReviewStore
+                    review = CoachReviewStore().latest() or {}
+                except Exception:
+                    review = {}
+            if review:
+                verdict = str(review.get("verdict", "review")).upper()
+                lines.append(f"[{verdict}] {review.get('summary', '')}")
+                for reason in review.get("reasons", [])[:5]:
+                    lines.append(f"- {reason}")
+                evidence = review.get("evidence", {})
+                lines.append("Evidence: " + ", ".join(
+                    f"{key.replace('_', ' ')}={value}" for key, value in evidence.items()))
+            else:
+                lines.append("No completed-run Coach review yet.")
             lines.extend(["", "EVALUATION LAB", "=" * 56])
             if agent and hasattr(agent, "evaluations"):
                 summary = agent.evaluations.summary(limit=20)
@@ -5245,6 +5274,17 @@ class TalvenWindow(QMainWindow):
         if not changes:
             self.workspace_changes.setPlainText("No task-scoped changes recorded yet. Start a Talven task, then review its edits here."); return
         text = []
+        try:
+            from src.core.coach import CoachReviewStore
+            review = getattr(self.agent, "last_coach_review", {}) if self.agent else {}
+            review = review or CoachReviewStore().latest() or {}
+            if review:
+                text.append(
+                    f"COACH: {str(review.get('verdict', 'review')).upper()} — {review.get('summary', '')}\n"
+                    + "\n".join(f"• {reason}" for reason in review.get("reasons", [])[:5])
+                )
+        except Exception:
+            pass
         for change in changes:
             text.append(f"{change['kind'].upper()}: {change['path']}\n{change['diff'][:8000]}")
         self.workspace_changes.setPlainText("\n\n".join(text))
@@ -5616,8 +5656,17 @@ class TalvenWindow(QMainWindow):
                     lambda checked=False, record=dict(item): self.configure_talven_model(record)
                 )
                 layout.addWidget(configure, 0, Qt.AlignmentFlag.AlignBottom)
+                if item.get("role") in {"coding", "reasoning"}:
+                    view_log = QPushButton("View log")
+                    view_log.clicked.connect(
+                        lambda checked=False, record=dict(item): self.show_talven_model_log(record)
+                    )
+                    layout.addWidget(view_log, 0, Qt.AlignmentFlag.AlignBottom)
                 manages_process = item.get("role") in {"coding", "reasoning"}
-                running = item.get("state") in {"loading", "ready"} and item.get("pid")
+                # PID ownership is the safety boundary. A failed role may
+                # still have a stuck fetch process; show Stop so the user can
+                # end it before selecting Start again.
+                running = bool(item.get("pid"))
                 if manages_process:
                     lifecycle = QPushButton("Stop" if running else "Start")
                     lifecycle.clicked.connect(
@@ -5734,6 +5783,25 @@ class TalvenWindow(QMainWindow):
                 self.show_toast(f"{role} model is starting. The first download or load can take several minutes.", kind="success")
         except Exception as exc:
             self.show_toast(f"Could not control {role.lower()} model: {exc}", kind="error")
+
+    def show_talven_model_log(self, record):
+        """Display Talven-captured llama runtime output without a console window."""
+        model_id = str(record.get("id", "model"))
+        path = DATA / "logs" / f"{model_id}.log"
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+            if not content.strip():
+                content = "The model has not produced runtime output yet."
+        except FileNotFoundError:
+            content = "No runtime log exists yet. Start this model once to create one."
+        except Exception as exc:
+            content = f"Could not read the model log: {exc}"
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle(f"Talven runtime log — {record.get('label', model_id)}")
+        dialog.setText(f"Log file: {path}")
+        dialog.setDetailedText(content[-16_000:])
+        dialog.setIcon(QMessageBox.Icon.Information)
+        dialog.exec()
 
     def apply_model_profile(self, profile_id):
         """Apply one named safe profile; server values activate after restart."""
@@ -6396,6 +6464,35 @@ class TalvenWindow(QMainWindow):
         except Exception:
             return None
 
+    def _reasoning_agent(self, conv_id):
+        """Build a per-chat Phi-4 agent only when Talven's managed role is ready."""
+        key = f"{conv_id}:reasoning"
+        if key in self._agents:
+            return self._agents[key]
+        try:
+            from src.core.talven_engine import TalvenEngineClient
+            state = TalvenEngineClient().refresh_model_health().get("state", {})
+            record = next((item for item in state.get("models", []) if item.get("id") == "reasoning"), None)
+            if not record or record.get("state") != "ready":
+                self.show_toast("Reasoning model is not ready. Start Phi-4 from Models first.", kind="error")
+                return None
+            endpoint = str(record.get("endpoint") or "").removeprefix("http://").split(":")
+            if len(endpoint) != 2:
+                raise RuntimeError("Reasoning endpoint is invalid")
+            settings = dict(self.settings)
+            settings.update({"model_repo": record.get("model_ref") or record.get("label"),
+                             "server_host": endpoint[0], "server_port": int(endpoint[1])})
+            provider = build_provider(settings)
+            agent = build_agent(provider, self.project_path, "developer", settings)
+            messages = next((item.get("messages", []) for item in self.conversations if item.get("id") == conv_id), [])
+            agent.load_history(messages, conversation_id=conv_id)
+            agent._active_conversation_id = conv_id
+            self._agents[key] = agent
+            return agent
+        except Exception as exc:
+            self.show_toast(f"Could not prepare the reasoning model: {exc}", kind="error")
+            return None
+
     def new_chat(self):
         conversation = {
             "id": str(int(time.time() * 1000)),
@@ -6691,6 +6788,8 @@ class TalvenWindow(QMainWindow):
             return
 
         self.agent = self._conversation_agent(conv_id)
+        if getattr(self, "model_role_selector", None) and self.model_role_selector.currentData() == "reasoning":
+            self.agent = self._reasoning_agent(conv_id)
         if not self.agent:
             self.show_toast(
                 "Talven is still connecting to the local model."
@@ -6724,6 +6823,7 @@ class TalvenWindow(QMainWindow):
         self.settings["work_mode"] = self.agent.work_mode
         self.settings["coding_workflow"] = self.agent.coding_workflow
         self.settings["model_profile"] = profile_id
+        self.settings["chat_model_role"] = self.model_role_selector.currentData() if hasattr(self, "model_role_selector") else "coding"
         write_json(SETTINGS_FILE, self.settings)
 
         # TASK 5: Detect passphrase SILENTLY — no toast, no log entry visible to user.

@@ -1,0 +1,142 @@
+"""Evidence-first Coach reviews for Talven agent runs.
+
+The Coach is deliberately deterministic at this layer.  It reviews what the
+agent *actually* changed and verified; it never upgrades a run merely because
+the model says that it succeeded.  A model-assisted explanation can be added
+above this layer later without weakening the evidence record.
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Iterable, List
+from uuid import uuid4
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_STORE = PROJECT_ROOT / "data" / "coach_reviews.json"
+MAX_REVIEWS = 300
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _as_list(value: Any) -> List[Any]:
+    return value if isinstance(value, list) else []
+
+
+class CoachReviewStore:
+    """Small local append-only history of bounded Coach decisions."""
+
+    def __init__(self, path: Path | str = DEFAULT_STORE) -> None:
+        self.path = Path(path)
+
+    def recent(self, limit: int = 25) -> List[Dict[str, Any]]:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        return [item for item in raw[:max(0, limit)] if isinstance(item, dict)] if isinstance(raw, list) else []
+
+    def latest(self) -> Dict[str, Any] | None:
+        records = self.recent(1)
+        return records[0] if records else None
+
+    def save(self, review: Dict[str, Any]) -> Dict[str, Any]:
+        history = self.recent(MAX_REVIEWS)
+        history.insert(0, review)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(history[:MAX_REVIEWS], ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temporary, self.path)
+        return review
+
+
+class Coach:
+    """Classify a run using evidence that Talven can show to its user."""
+
+    def __init__(self, store: CoachReviewStore | None = None) -> None:
+        self.store = store or CoachReviewStore()
+
+    def review(
+        self,
+        *,
+        request: str,
+        changes: Iterable[Dict[str, Any]] = (),
+        artifacts: Iterable[str] = (),
+        tool_results: Iterable[Dict[str, Any]] = (),
+        validation: Dict[str, Any] | None = None,
+        completion: Dict[str, Any] | None = None,
+        stopped: bool = False,
+    ) -> Dict[str, Any]:
+        actual_changes = [item for item in changes if isinstance(item, dict)]
+        actual_artifacts = sorted({str(path) for path in artifacts if str(path).strip()})
+        results = [item for item in tool_results if isinstance(item, dict)]
+        validation = validation if isinstance(validation, dict) else {}
+        completion = completion if isinstance(completion, dict) else {}
+
+        failed_tools = []
+        for item in results:
+            result = item.get("result")
+            if isinstance(result, dict) and result.get("success") is False:
+                failed_tools.append(str(item.get("tool") or "unknown tool"))
+
+        validation_passed = validation.get("passed") is not False
+        completion_state = str(completion.get("state") or "")
+        reasons: List[str] = []
+        differences: List[str] = []
+        verdict = "approved"
+        severity = "info"
+
+        if stopped:
+            verdict, severity = "review", "warning"
+            reasons.append("The run was stopped by the user, so the saved work may be partial.")
+        if completion_state == "needs_attention":
+            verdict, severity = "review", "warning"
+            reasons.append(str(completion.get("reason") or "Completion needs attention."))
+        if not validation_passed:
+            verdict, severity = "review", "warning"
+            reasons.append("Talven's completion checks did not pass.")
+        if failed_tools:
+            verdict, severity = "review", "warning"
+            reasons.append("One or more tool actions reported a failure.")
+            differences.append("Failed tools: " + ", ".join(dict.fromkeys(failed_tools)))
+
+        for item in actual_changes:
+            kind, path = str(item.get("kind") or "changed"), str(item.get("path") or "unknown path")
+            if kind == "deleted":
+                verdict, severity = "review", "warning"
+                differences.append(f"Deleted: {path}")
+            else:
+                differences.append(f"{kind.title()}: {path}")
+
+        if not actual_changes and actual_artifacts:
+            verdict, severity = "review", "warning"
+            reasons.append("Artifacts were reported, but the task snapshot has no matching file diff.")
+        if not actual_changes and not actual_artifacts and not results:
+            verdict, severity = "review", "warning"
+            reasons.append("No observable tool result, artifact, or change was recorded.")
+
+        if verdict == "approved":
+            summary = "Coach found matching local evidence for this completed run."
+        else:
+            summary = "Coach needs your review before this run should be treated as complete."
+
+        evidence = {
+            "change_count": len(actual_changes),
+            "artifact_count": len(actual_artifacts),
+            "tool_count": len(results),
+            "failed_tool_count": len(failed_tools),
+            "validation_passed": validation_passed,
+            "completion_state": completion_state or "unknown",
+        }
+        review = {
+            "id": str(uuid4()), "created": _now(), "request": str(request)[:1000],
+            "verdict": verdict, "severity": severity, "summary": summary,
+            "reasons": reasons, "differences": differences[:100], "evidence": evidence,
+            "artifacts": actual_artifacts[:100], "stopped": bool(stopped),
+        }
+        return self.store.save(review)

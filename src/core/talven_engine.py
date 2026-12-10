@@ -26,12 +26,20 @@ class TalvenEngineClient:
             return {"ok": False, "event": "engine_unavailable", "error": "Talven engine is not built yet."}
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            completed = subprocess.run(
-                [str(self.executable), "--serve"], input=json.dumps(payload) + "\n",
-                capture_output=True, text=True, timeout=timeout, check=False,
+            # Do not use subprocess.run(capture_output=True) here. On Windows
+            # a long-lived llama child can retain a copied output handle even
+            # after talven-engine replies, making communicate() wait for the
+            # model process. Read the one JSON-lines response and return.
+            process = subprocess.Popen(
+                [str(self.executable), "--serve"], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                 creationflags=flags, cwd=str(ROOT),
             )
-            line = next((item for item in completed.stdout.splitlines() if item.strip()), "")
+            assert process.stdin is not None and process.stdout is not None
+            process.stdin.write(json.dumps(payload) + "\n")
+            process.stdin.close()
+            line = process.stdout.readline().strip()
+            process.stdout.close()
             result = json.loads(line) if line else {}
             if not isinstance(result, dict):
                 raise ValueError("Talven engine returned an invalid response")

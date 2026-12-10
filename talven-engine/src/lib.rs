@@ -7,10 +7,11 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 #[cfg(windows)]
@@ -251,6 +252,55 @@ fn endpoint_ready(endpoint: &str) -> bool {
     }
 }
 
+fn model_log_path(model_id: &str) -> std::path::PathBuf {
+    std::env::current_dir()
+        .unwrap_or_else(|_| ".".into())
+        .join("data")
+        .join("logs")
+        .join(format!("{model_id}.log"))
+}
+
+fn log_tail(model_id: &str) -> String {
+    let Ok(content) = fs::read_to_string(model_log_path(model_id)) else {
+        return "No runtime output has been recorded yet.".to_owned();
+    };
+    let lines: Vec<&str> = content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let tail = lines.into_iter().rev().take(4).collect::<Vec<_>>();
+    if tail.is_empty() {
+        "The model process has not produced output yet.".to_owned()
+    } else {
+        tail.into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" | ")
+            .chars()
+            .take(900)
+            .collect()
+    }
+}
+
+#[cfg(windows)]
+fn process_running(pid: u32) -> bool {
+    Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .output()
+        .map(|output| {
+            let text = String::from_utf8_lossy(&output.stdout);
+            output.status.success()
+                && text.contains(&pid.to_string())
+                && !text.contains("No tasks are running")
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn process_running(_pid: u32) -> bool {
+    false
+}
+
 /// Starts only language-model roles that Talven owns.  The process is launched
 /// detached from the short-lived JSON-lines request process and its PID is saved
 /// in the catalog, enabling later stop/health actions without touching unrelated
@@ -277,17 +327,28 @@ fn start_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> R
             error: None,
         };
     }
-    if state.models[index].pid.is_some() {
-        state.models[index].state = ModelState::Loading;
-        state.models[index].detail =
-            "Talven is still waiting for this model's local endpoint.".to_owned();
-        return Response {
-            id,
-            ok: true,
-            event: "model_start_pending",
-            state: Some(state.clone()),
-            error: None,
-        };
+    if let Some(pid) = state.models[index].pid {
+        if !process_running(pid) {
+            state.models[index].pid = None;
+            state.models[index].state = ModelState::Failed;
+            state.models[index].detail = format!(
+                "The previous Talven model process (PID {pid}) exited before its endpoint became ready. Latest runtime output: {}",
+                log_tail(model_id),
+            );
+        } else {
+            state.models[index].state = ModelState::Loading;
+            state.models[index].detail = format!(
+                "Talven is waiting for this model's local endpoint. Latest runtime output: {}",
+                log_tail(model_id),
+            );
+            return Response {
+                id,
+                ok: true,
+                event: "model_start_pending",
+                state: Some(state.clone()),
+                error: None,
+            };
+        }
     }
     let Some(model_ref) = state.models[index]
         .model_ref
@@ -338,6 +399,43 @@ fn start_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> R
     } else {
         command.args(["--hf-repo", &model_ref]);
     }
+    let log_path = model_log_path(model_id);
+    if let Some(parent) = log_path.parent() {
+        if let Err(error) = fs::create_dir_all(parent) {
+            return engine_error(
+                id,
+                format!("Talven could not create the model log folder: {error}"),
+            );
+        }
+    }
+    let mut log_file = match OpenOptions::new().create(true).append(true).open(&log_path) {
+        Ok(file) => file,
+        Err(error) => {
+            return engine_error(id, format!("Talven could not open the model log: {error}"));
+        }
+    };
+    let _ = writeln!(
+        log_file,
+        "\n===== Talven {} start request: role={}, endpoint={}, model={} =====",
+        ENGINE_VERSION, model_id, endpoint, model_ref
+    );
+    let stderr_log = match log_file.try_clone() {
+        Ok(file) => file,
+        Err(error) => {
+            return engine_error(
+                id,
+                format!("Talven could not prepare the model error log: {error}"),
+            );
+        }
+    };
+    // The short-lived JSON-lines engine must acknowledge a start request
+    // immediately. A long-lived llama child must not inherit its request
+    // input pipe, otherwise a desktop caller can wait forever while the
+    // child downloads or loads a model.
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log_file))
+        .stderr(Stdio::from(stderr_log));
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     match command.spawn() {
@@ -345,8 +443,9 @@ fn start_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> R
             state.models[index].pid = Some(child.id());
             state.models[index].state = ModelState::Loading;
             state.models[index].detail = format!(
-                "Talven started the local model process (PID {}). Downloading or loading can take several minutes on first use.",
-                child.id()
+                "Talven started the local model process (PID {}). Downloading or loading can take several minutes on first use. Output is saved to data/logs/{}.log.",
+                child.id(),
+                model_id
             );
             Response {
                 id,
@@ -404,9 +503,21 @@ pub fn refresh_model_health(state: &mut EngineState) {
         if model.endpoint.as_deref().is_some_and(endpoint_ready) {
             model.state = ModelState::Ready;
             model.detail = "Its local endpoint is accepting requests.".to_owned();
-        } else if model.pid.is_some() {
-            model.state = ModelState::Loading;
-            model.detail = "Talven is waiting for the local endpoint; the first download/load can take several minutes.".to_owned();
+        } else if let Some(pid) = model.pid {
+            if process_running(pid) {
+                model.state = ModelState::Loading;
+                model.detail = format!(
+                    "Talven is waiting for the local endpoint; the first download/load can take several minutes. Latest runtime output: {}",
+                    log_tail(&model.id),
+                );
+            } else {
+                model.pid = None;
+                model.state = ModelState::Failed;
+                model.detail = format!(
+                    "Talven's model process (PID {pid}) exited before its endpoint became ready. Latest runtime output: {}",
+                    log_tail(&model.id),
+                );
+            }
         } else if matches!(model.state, ModelState::Ready | ModelState::Loading) {
             model.state = ModelState::Stopped;
             model.detail = "Local endpoint is not running.".to_owned();

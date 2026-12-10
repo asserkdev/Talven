@@ -51,6 +51,7 @@ from src.core.project_brain import ProjectBrain
 from src.core.attachments import AttachmentContext
 from src.core.operating_system import OperatingSystem, evidence_summary
 from src.core.evaluation_lab import EvaluationStore
+from src.core.coach import Coach
 from src.llm.provider import LLMProvider
 from src.search.context_selector import ContextSelector
 from src.search.text_search import text_search
@@ -605,6 +606,10 @@ class Agent:
         self.model_profile = "balanced"
         self._evidence: List[Dict[str, Any]] = []
         self.evaluations = EvaluationStore(DATA_DIR / "evaluations.json")
+        # Coach decisions are deterministic and evidence-first.  A future
+        # reasoning model may explain them, but cannot replace the record.
+        self.coach = Coach()
+        self.last_coach_review: Dict[str, Any] = {}
 
         # Modular autonomous systems (all project-agnostic; project
         # knowledge lives in memory, stores, and files — never in logic).
@@ -3189,6 +3194,15 @@ class Agent:
                 "definition_of_done": active_control.get("definition_of_done", []),
             }
             self._last_run["completion"] = completion
+            self.last_coach_review = self.coach.review(
+                request=original_request,
+                changes=changes,
+                artifacts=list(dict.fromkeys(execution_files)),
+                tool_results=all_tool_results,
+                validation=validation,
+                completion=completion,
+                stopped=was_stopped,
+            )
 
             # Workflow engine: remember successful tool chains for reuse.
             try:
@@ -3219,6 +3233,7 @@ class Agent:
                 "validation": validation,
                 "run_control": active_control,
                 "completion": completion,
+                "coach_review": self.last_coach_review,
                 "stopped": was_stopped,
             }
 
