@@ -1,115 +1,121 @@
 # Talven
 
-Talven is a local-first Windows AI workspace for building software with a model you control. It combines a PyQt desktop application, a tool-using development agent, and a Rust model supervisor. Project files, chats, memory, and model inference stay local by default.
+Talven is a local-first Windows AI workspace for building software with models you control. It combines a PyQt desktop application, an evidence-led coding agent, local tools, and a Rust model supervisor. Project files, chats, memory, and inference stay local by default.
 
-## What Talven does
+> **Status:** active development; Talven is not release-ready yet. Read [SECURITY.md](SECURITY.md) for responsible disclosure and [LICENSE](LICENSE) before using or copying the project.
 
-- Works with a local llama.cpp-compatible coding model through an OpenAI-compatible endpoint.
+## Capabilities
+
+- Runs local coding and reasoning models through separate loopback endpoints.
 - Plans, writes, runs, and verifies code with project-aware tools.
-- Shows tasks, model state, runtime telemetry, activity, health, files, and project context in one desktop interface.
-- Keeps coding, reasoning, vision, and image-generation roles separate.
-- Starts and stops only model processes Talven itself owns.
+- Shows tasks, artifacts, model state, RAM use, token speed, activity, health, diffs, logs, and recovery controls.
+- Records tool evidence and completion validation rather than treating model confidence as proof.
+- Uses **Coach**, a deterministic layer that records each real tool action and reviews the completed run from actual evidence.
+- Includes **Simulation**, a dry-run workspace view that previews a plan without changing files, running commands, operating apps, or contacting a service.
+- Supports explicit visible desktop interaction and user-triggered screenshots; it does not silently watch the desktop.
 
-## Current model roles
+## Model roles
 
-| Role | Default | Local endpoint | Status |
+| Role | Default | Endpoint | State |
 | --- | --- | --- | --- |
 | Coding | Qwen2.5-Coder 7B GGUF | `http://127.0.0.1:8081` | Managed by Talven |
-| Reasoning | Phi-4 GGUF (Q4) | `http://127.0.0.1:8082` | Configurable, managed by Talven |
-| Vision | Moondream | `http://127.0.0.1:18420` | External attachment companion |
-| Images | FLUX-compatible local service | User-configured | External, optional |
+| Reasoning | Phi-4 GGUF (Q4) | `http://127.0.0.1:8082` | Configurable and managed |
+| Vision | Moondream companion | `http://127.0.0.1:18420` | Optional external companion |
+| Images | FLUX-compatible service | User configured | Optional external provider |
 
-Talven deliberately does not reuse or stop a server on port `8080`. Its model supervisor stores the PID of every process it starts and can stop only those recorded processes.
+Talven stores the PID of every model process it starts and stops only those recorded PIDs. It deliberately does not manage port `8080`, avoiding collisions with other local tools.
 
-## Requirements
+## Requirements and setup
 
 - Windows 10 or 11
-- Python 3.10 or newer
-- Rust stable toolchain for building the local engine
-- `runtime/llama/llama-server.exe` in the repository runtime folder
-- Internet only for first model download, optional web tools, or an optional cloud provider
-
-Install Python dependencies:
+- Python 3.10+
+- Rust stable toolchain
+- `runtime/llama/llama-server.exe`
+- Internet only for a first model download, optional web research, or an optional cloud provider
 
 ```powershell
 python -m pip install -r requirements.txt
-```
-
-Build the Rust engine:
-
-```powershell
 cargo build --manifest-path talven-engine/Cargo.toml
 ```
 
-## Launch
-
-Use either launcher from the project root:
-
-```powershell
-./Talven.bat
-```
-
-or double-click `Talven.vbs`. For development, run:
+Launch with `Talven.bat`, double-click `Talven.vbs`, or run:
 
 ```powershell
 python launch_talven_gui.pyw
 ```
 
-Open **Models** in Talven and select **Start** on the Coding role. The first start can download and load a model, which may take several minutes. The Models screen reports `LOADING`, `READY`, `FAILED`, or `STOPPED`; a cold model is never presented as ready.
+Open **Models**, confirm the Coding role configuration, and select **Start**. First load may take several minutes. The Models page reports `STOPPED`, `LOADING`, `READY`, or `FAILED`; it never calls a cold model ready. Use **View log** to inspect local model output.
 
 ## Architecture
 
 ```text
 PyQt desktop UI
-  ├─ Chat, tasks, projects, artifacts, health, activity, settings, models
-  ├─ Agent: planning, tool selection, execution, validation, recovery
-  └─ TalvenEngineClient (JSON Lines, hidden local process)
-       └─ talven-engine (Rust)
-            ├─ persistent model catalog: data/talven_models.json
-            ├─ model lifecycle: start / stop / endpoint health
-            └─ llama-server child processes owned by Talven
+  ├─ Chat, projects, tasks, artifacts, tools, models, health, settings
+  ├─ Agent: planning, tool routing, execution, validation, recovery
+  ├─ Coach: action trail, evidence review, mismatch flags
+  ├─ Simulation: non-executing plan preview
+  └─ TalvenEngineClient (hidden local JSON Lines process)
+       └─ talven-engine (Rust): model catalog, lifecycle, health, owned llama-server processes
 ```
 
-The UI communicates with the Rust engine through local standard input/output; it does not open another control port. Model inference endpoints remain local loopback services.
+The UI and Rust engine communicate through local standard input/output. Managed inference endpoints bind to loopback only.
+
+## Modes, tools, Coach, and Simulation
+
+| Mode | Behavior |
+| --- | --- |
+| Ask | Explain and inspect without unrequested changes. |
+| Plan | Investigate and produce a verifiable plan. |
+| Build | Implement, test, and repair within approved scope. |
+| Review | Inspect and report evidence-led findings; edit only when asked. |
+
+Tool principles: Talven validates tool input, uses the smallest suitable tool, stays inside the selected project unless scope is expanded, records outputs and validation, and does not report a plan as completed without real work. File changes have task-scoped diffs and rollback. Higher-impact actions require review or confirmation.
+
+Every actual tool request is assessed by Coach as completed, failed, or blocked. At the end of a run it records the request, changed files, artifacts, tool outcomes, validation, stop state, and action trail. Coach is deterministic: it reviews observable evidence, not a second model's unsupported claims. Workspace **Evidence** and **Changes** show its decision.
+
+Workspace **Simulation** provides dry runs. It labels steps `READY`, `APPROVAL REQUIRED`, or `BLOCKED` and does not execute them.
+
+## Runtime actions
+
+`talven-engine` persists its catalog in `data/talven_models.json` and accepts JSON Lines requests. It supports `status`, `health`, `models`, `replace_models`, `start_model`, `stop_model`, and `refresh_model_health`. A dead tracked PID is surfaced as `FAILED`, not left falsely in `LOADING`.
 
 ## Data and privacy
 
-Talven stores runtime data under `data/`. Important files are:
+Talven stores local state under `data/`, including settings, memory, model catalog, conversations, tasks, and `coach_reviews.json`. Do not commit local model files, caches, chats, credentials, or private project data. The data folder is not a replacement for source control.
 
-| Path | Purpose |
-| --- | --- |
-| `data/talven_settings.json` | Desktop preferences |
-| `data/talven_memory.json` | User-approved persistent memory |
-| `data/talven_models.json` | Model-role catalog and Talven-owned PIDs |
-| `data/conversations.json` | Local chat history |
-| `data/tasks.json` | Task state |
+## Visual identity
 
-The local data folder is not a replacement for source control. Do not commit model files, generated model caches, private conversations, or credentials.
+`assets/talven-logo.png` is Talven's flat black-and-white 1024×1024 transparent PNG mark. Its black foundation represents a reliable local system; the white guided T-path ends in an evidence point, representing controlled work reaching a verified result. The desktop app uses it directly.
 
-## Developer workflow
+Rebuild it with:
 
-Run the full Python test suite:
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_talven_logo.ps1
+```
+
+Do not replace it with a 3D, gradient, stock, or unrelated symbol. The Windows shortcut uses an ICO derived from this same mark. Recreate it if needed:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\create_talven_shortcut.ps1
+```
+
+## Development and testing
 
 ```powershell
 python -m pytest tests -q
-```
-
-Run engine tests and formatting:
-
-```powershell
 cargo fmt --manifest-path talven-engine/Cargo.toml --check
 cargo test --manifest-path talven-engine/Cargo.toml
-```
-
-Run a release-oriented local verification:
-
-```powershell
+cargo build --manifest-path talven-engine/Cargo.toml
 python -m compileall -q src launch_talven_gui.pyw talven.py
 git diff --check
 ```
 
-See [TALVEN_RUNTIME.md](TALVEN_RUNTIME.md) for model lifecycle details, [TALVEN_TOOLING.md](TALVEN_TOOLING.md) for agent/tool behavior, and [TALVEN_PRODUCT_PLAN.md](TALVEN_PRODUCT_PLAN.md) for the active product direction.
+When adding a tool, define its inputs, output shape, side effects, capability policy, failure behavior, and tests before exposing it.
 
-## Project status
+## Security
 
-Talven is under active development. The coding-model supervisor is implemented and verified. Reasoning routing, managed image generation, model-download progress, and the final user-facing reorganization remain active product work.
+Do not report vulnerabilities through public GitHub issues. Read [SECURITY.md](SECURITY.md) for the private reporting process and scope.
+
+## License
+
+Talven is proprietary and source-available only under [LICENSE](LICENSE). You may not use it commercially, copy it, redistribute it, modify it, or create derivative works without prior written permission. This repository is **not open source**.

@@ -72,4 +72,31 @@ finally {
     $bitmap.Dispose()
 }
 
+# A Windows ICO can embed a PNG directly. This makes the shortcut icon an
+# exact derivative of the transparent application PNG, not a second design.
+$iconOutput = Join-Path $parent "talven.ico"
+$pngBytes = [IO.File]::ReadAllBytes($output)
+$stream = [IO.MemoryStream]::new()
+$writer = [IO.BinaryWriter]::new($stream)
+try {
+    $writer.Write([UInt16]0)       # reserved
+    $writer.Write([UInt16]1)       # icon type
+    $writer.Write([UInt16]1)       # image count
+    $writer.Write([Byte]0)         # 256px width
+    $writer.Write([Byte]0)         # 256px height
+    $writer.Write([Byte]0)         # palette colors
+    $writer.Write([Byte]0)         # reserved
+    $writer.Write([UInt16]1)       # planes
+    $writer.Write([UInt16]32)      # bit depth
+    $writer.Write([UInt32]$pngBytes.Length)
+    $writer.Write([UInt32]22)      # header + one directory entry
+    $writer.Write($pngBytes)
+    [IO.File]::WriteAllBytes($iconOutput, $stream.ToArray())
+}
+finally {
+    $writer.Dispose()
+    $stream.Dispose()
+}
+
 Write-Output "Generated Talven logo: $output"
+Write-Output "Generated Talven shortcut icon: $iconOutput"
