@@ -14,3 +14,7 @@ data/*
 
 # Rust compilation output
 talven-engine/target/
+
+# Downloaded model weights: large, licensed separately, never published.
+models/*
+!models/.gitkeep

@@ -7,6 +7,7 @@ import time
 import traceback
 import inspect
 import re
+import threading
 import urllib.request
 import urllib.error
 from pathlib import Path
@@ -58,6 +59,7 @@ from PyQt6.QtWidgets import (
     QStatusBar,
     QSizePolicy,
     QProgressBar,
+    QProgressDialog,
     QDialog,
     QDialogButtonBox,
 )
@@ -445,11 +447,9 @@ class AIWorker(QThread):
             self._streamed_text = ""
 
             def _on_token(tok):
-                # Build mode intentionally renders task events and durable
-                # artifacts, not raw model tokens. Avoid flooding the Qt main
-                # thread with thousands of queued signals during long coding.
-                if getattr(self.agent, "work_mode", "Build") == "Build":
-                    return
+                # Stream in every work mode.  Build runs used to hide tokens
+                # here, which made long projects look frozen; source files are
+                # still saved as durable artifacts by the agent.
                 self._streamed_text += str(tok)
                 # The "stream" setting: when off, tokens accumulate silently
                 # and the full answer appears at once when finished.
@@ -481,6 +481,66 @@ class AIWorker(QThread):
                 "error": str(exc),
                 "traceback": traceback.format_exc(),
             })
+
+
+class ModelLibraryWorker(QThread):
+    """Search the model catalogue off the UI thread."""
+
+    results = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(self, query: str, *, gguf_only: bool = True,
+                 uncensored_only: bool = False, page: int = 1) -> None:
+        super().__init__()
+        self.query = query
+        self.gguf_only = gguf_only
+        self.uncensored_only = uncensored_only
+        self.page = page
+
+    def run(self) -> None:
+        try:
+            from src.core.model_catalog import CatalogError, ModelCatalog
+
+            payload = ModelCatalog().search(
+                self.query,
+                page=self.page,
+                gguf_only=self.gguf_only,
+                uncensored_only=self.uncensored_only,
+            )
+            self.results.emit(payload)
+        except Exception as exc:
+            message = getattr(exc, "message", str(exc))
+            self.failed.emit(str(message))
+
+
+class ModelDownloadWorker(QThread):
+    """Download one model repository without blocking the desktop."""
+
+    progress = pyqtSignal(object)
+    completed = pyqtSignal(object)
+
+    def __init__(self, model_id: str, *, token: str = "") -> None:
+        super().__init__()
+        self.model_id = model_id
+        self.token = token
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def run(self) -> None:
+        try:
+            from src.core.model_download import download_model
+
+            result = download_model(
+                self.model_id,
+                token=self.token,
+                progress=self.progress.emit,
+                cancel=self._cancel,
+            )
+            self.completed.emit(result)
+        except Exception as exc:
+            self.completed.emit({"success": False, "error": str(exc)})
 
 
 class EvaluationWorker(QThread):
@@ -4579,7 +4639,12 @@ class TalvenWindow(QMainWindow):
         change_actions = QHBoxLayout()
         review = QPushButton("Review current changes"); review.clicked.connect(self.review_workspace_changes)
         rollback = QPushButton("Rollback task changes"); rollback.clicked.connect(self.rollback_workspace_changes)
-        change_actions.addWidget(review); change_actions.addWidget(rollback); change_actions.addStretch()
+        accept = QPushButton("Coach: Accept"); accept.clicked.connect(lambda: self.record_coach_decision("accepted"))
+        reject = QPushButton("Coach: Reject"); reject.clicked.connect(lambda: self.record_coach_decision("rejected"))
+        request_changes = QPushButton("Coach: Request changes"); request_changes.clicked.connect(lambda: self.record_coach_decision("changes_requested"))
+        change_actions.addWidget(review); change_actions.addWidget(rollback)
+        change_actions.addWidget(accept); change_actions.addWidget(reject); change_actions.addWidget(request_changes)
+        change_actions.addStretch()
         changes_layout.addLayout(change_actions)
         tabs.addTab(changes_tab, "Changes")
 
@@ -5324,6 +5389,40 @@ class TalvenWindow(QMainWindow):
             text.append(f"{change['kind'].upper()}: {change['path']}\n{change['diff'][:8000]}")
         self.workspace_changes.setPlainText("\n\n".join(text))
 
+    def record_coach_decision(self, decision):
+        """Record the owner's decision on the latest Coach review.
+
+        The deterministic verdict stays intact; only a human-decision field is
+        added.  No files are changed by this action.
+        """
+        try:
+            from src.core.coach import Coach, CoachReviewStore
+
+            store = CoachReviewStore()
+            review = getattr(self.agent, "last_coach_review", {}) if self.agent else {}
+            review = review or store.latest() or {}
+            if not review.get("id"):
+                self.show_toast("There is no Coach review to decide on yet.")
+                return
+            note = ""
+            if decision == "changes_requested":
+                note, ok = QInputDialog.getMultiLineText(
+                    self, "Request changes",
+                    "What should the agent change before this is accepted?")
+                if not ok:
+                    return
+            result = Coach(store).decide(
+                decision, note, review_id=str(review.get("id", "")))
+            if not result.get("success"):
+                self.show_toast(result.get("error", "Could not record the Coach decision."))
+                return
+            if self.agent is not None:
+                self.agent.last_coach_review = result.get("review", review)
+            self.show_toast("Coach review marked " + decision.replace("_", " ") + ".")
+            self.review_workspace_changes(silent=True)
+        except Exception as exc:
+            self.show_toast(f"Could not record the Coach decision: {exc}")
+
     def rollback_workspace_changes(self):
         result = self._workspace_agent_tool("rollback_changes", {})
         self.show_toast(result.get("message", result.get("error", "Rollback failed.")))
@@ -5719,6 +5818,42 @@ class TalvenWindow(QMainWindow):
             unavailable.setObjectName("Muted")
             self.models_layout.addWidget(unavailable)
 
+        section = QLabel("Model library")
+        section.setObjectName("SectionTitle")
+        self.models_layout.addWidget(section)
+        library_card = QFrame(); library_card.setObjectName("InfoCard")
+        library_layout = QVBoxLayout(library_card)
+        library_layout.setContentsMargins(14, 12, 14, 12)
+        library_layout.setSpacing(8)
+        intro = QLabel(
+            "Search real GGUF repositories, inspect quantisation and file size, "
+            "download with resume and checksum verification, then assign the file "
+            "to a Talven role. Weights are stored in models/ and never uploaded."
+        )
+        intro.setObjectName("Muted"); intro.setWordWrap(True)
+        library_layout.addWidget(intro)
+        search_row = QHBoxLayout()
+        self.model_library_query = QLineEdit()
+        self.model_library_query.setPlaceholderText(
+            "Search Hugging Face GGUF models, e.g. qwen2.5-coder 7b")
+        self.model_library_query.returnPressed.connect(self.search_model_library)
+        search_row.addWidget(self.model_library_query, 1)
+        self.model_library_uncensored = QCheckBox("Less-restrictive only")
+        self.model_library_uncensored.setToolTip(
+            "Filter to repositories the publisher labels uncensored, abliterated, or unfiltered.")
+        search_row.addWidget(self.model_library_uncensored)
+        self.model_library_search_button = QPushButton("Search")
+        self.model_library_search_button.clicked.connect(self.search_model_library)
+        search_row.addWidget(self.model_library_search_button)
+        library_layout.addLayout(search_row)
+        self.model_library_status = QLabel("")
+        self.model_library_status.setObjectName("Muted"); self.model_library_status.setWordWrap(True)
+        library_layout.addWidget(self.model_library_status)
+        self.model_library_results_box = QVBoxLayout()
+        self.model_library_results_box.setSpacing(6)
+        library_layout.addLayout(self.model_library_results_box)
+        self.models_layout.addWidget(library_card)
+
         section = QLabel("Performance profiles")
         section.setObjectName("SectionTitle")
         self.models_layout.addWidget(section)
@@ -5759,6 +5894,188 @@ class TalvenWindow(QMainWindow):
         evaluation_layout.addWidget(guidance)
         self.models_layout.addWidget(evaluation_card)
         self.models_layout.addStretch()
+
+    # ── model library ───────────────────────────────────────────────────────
+    def _clear_model_library_results(self):
+        box = getattr(self, "model_library_results_box", None)
+        if box is None:
+            return
+        while box.count():
+            item = box.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def search_model_library(self):
+        if not hasattr(self, "model_library_results_box"):
+            return
+        query = self.model_library_query.text().strip()
+        self._clear_model_library_results()
+        self.model_library_status.setText("Searching the model registry…")
+        self.model_library_search_button.setEnabled(False)
+        worker = ModelLibraryWorker(
+            query,
+            uncensored_only=bool(self.model_library_uncensored.isChecked()),
+        )
+        self._model_library_worker = worker
+        worker.results.connect(self._show_model_library_results)
+        worker.failed.connect(self._model_library_failed)
+        worker.finished.connect(lambda: self.model_library_search_button.setEnabled(True))
+        worker.start()
+
+    def _model_library_failed(self, message):
+        self.model_library_status.setText(f"Model search failed: {message}")
+        self.model_library_search_button.setEnabled(True)
+
+    def _show_model_library_results(self, payload):
+        self._clear_model_library_results()
+        self.model_library_search_button.setEnabled(True)
+        if not isinstance(payload, dict) or not payload.get("results"):
+            self.model_library_status.setText(
+                "No GGUF repositories matched this search. Try broader terms.")
+            return
+        self.model_library_status.setText(
+            f"{payload.get('count', 0)} result(s) from {payload.get('source', 'the registry')}. "
+            "Sizes and quantisations come from the registry; nothing is downloaded until you choose Download.")
+
+        from src.core.model_download import model_directory
+
+        for item in payload.get("results", [])[:12]:
+            card = QFrame(); card.setObjectName("InfoCard")
+            row = QHBoxLayout(card); row.setContentsMargins(12, 10, 12, 10)
+            text_layout = QVBoxLayout(); text_layout.setSpacing(3)
+            title = QLabel(str(item.get("id", "Model"))); title.setObjectName("CardTitle")
+            title.setWordWrap(True)
+            text_layout.addWidget(title)
+            files = [entry for entry in (item.get("files") or [])
+                     if str(entry.get("path", "")).lower().endswith(".gguf")]
+            quant = files[0].get("quant") if files else ""
+            size_mib = files[0].get("size_mib") if files else None
+            size_text = f"{size_mib / 1024:.1f} GiB" if size_mib else "size unknown"
+            label = str(item.get("uncensored_label") or "")
+            meta = (f"{quant or 'GGUF'} • {size_text} • "
+                    f"{int(item.get('downloads', 0)):,} downloads • "
+                    f"updated {str(item.get('updated', ''))[:10] or 'unknown'}")
+            if label:
+                meta += f" • {label}"
+            details = QLabel(meta); details.setObjectName("Muted"); details.setWordWrap(True)
+            text_layout.addWidget(details)
+            row.addLayout(text_layout, 1)
+
+            local_dir = model_directory(str(item.get("id", "")))
+            installed = [path for path in local_dir.rglob("*.gguf") if path.is_file()] \
+                if local_dir.exists() else []
+            if installed:
+                state = QLabel("DOWNLOADED"); state.setObjectName("SmallLabel")
+                row.addWidget(state, 0, Qt.AlignmentFlag.AlignTop)
+                assign = QPushButton("Use for coding")
+                assign.clicked.connect(
+                    lambda checked=False, mid=str(item.get("id", "")): self.assign_downloaded_model(mid))
+                row.addWidget(assign, 0, Qt.AlignmentFlag.AlignBottom)
+            else:
+                download = QPushButton("Download")
+                download.clicked.connect(
+                    lambda checked=False, mid=str(item.get("id", "")),
+                    lbl=str(item.get("title", "")): self.download_catalog_model(mid, lbl))
+                row.addWidget(download, 0, Qt.AlignmentFlag.AlignBottom)
+            self.model_library_results_box.addWidget(card)
+
+    def download_catalog_model(self, model_id, label=""):
+        if getattr(self, "_model_download_worker", None) is not None \
+                and self._model_download_worker.isRunning():
+            self.show_toast("Another model download is already running.")
+            return
+        dialog = QProgressDialog(
+            f"Preparing {label or model_id}…", "Cancel", 0, 100, self)
+        dialog.setWindowTitle("Download model")
+        dialog.setMinimumWidth(460)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.setValue(0)
+        worker = ModelDownloadWorker(model_id)
+        self._model_download_worker = worker
+        self._model_download_dialog = dialog
+        dialog.canceled.connect(worker.cancel)
+        worker.progress.connect(
+            lambda data, d=dialog: self._model_download_progress(data, d))
+        worker.completed.connect(
+            lambda result, d=dialog: self._model_download_completed(result, d))
+        worker.start()
+        dialog.show()
+
+    def _model_download_progress(self, data, dialog):
+        try:
+            if not isinstance(data, dict) or dialog is None:
+                return
+            percent = data.get("percent")
+            name = str(data.get("file", "")).split("/")[-1]
+            if percent is None:
+                dialog.setLabelText(f"Downloading {name}…")
+            else:
+                dialog.setLabelText(f"Downloading {name} — {percent:.1f}%")
+                dialog.setValue(int(percent))
+        except RuntimeError:
+            pass
+
+    def _model_download_completed(self, result, dialog):
+        try:
+            dialog.setValue(100)
+            dialog.close()
+        except RuntimeError:
+            pass
+        if not isinstance(result, dict) or not result.get("success"):
+            error = (result or {}).get("error", "Unknown download error.")
+            self.model_library_status.setText(f"Download failed: {error}")
+            self.show_toast(f"Model download failed: {error}", kind="error")
+            return
+        total = int(result.get("total_bytes") or 0)
+        self.model_library_status.setText(
+            f"Downloaded {result.get('model_id')} ({total / (1024 ** 3):.1f} GiB) to "
+            f"{result.get('model_dir')}. Use “Use for coding” to assign it."
+        )
+        self.show_toast("Model downloaded.", kind="success")
+        self.refresh_models()
+        self.search_model_library()
+
+    def assign_downloaded_model(self, model_id):
+        """Assign a downloaded GGUF to the coding role and start it."""
+        try:
+            from src.core.model_download import model_directory
+            from src.core.talven_engine import TalvenEngineClient
+
+            directory = model_directory(model_id)
+            files = sorted(directory.rglob("*.gguf")) if directory.exists() else []
+            if not files:
+                raise RuntimeError("No downloaded GGUF file was found for this model.")
+            # Sharded models must be opened through their first shard.
+            main_file = next(
+                (path for path in files if "-00001-of-" in path.name), files[0])
+            client = TalvenEngineClient()
+            state = client.status().get("state", {})
+            models = [dict(item) for item in state.get("models", [])]
+            coding = next((item for item in models if item.get("id") == "coding"), None)
+            if coding is None:
+                raise RuntimeError("The Talven engine has no coding role to assign.")
+            if coding.get("pid") and coding.get("state") == "ready":
+                raise RuntimeError(
+                    "Stop the running coding model first, then assign the new file.")
+            coding.update({
+                "label": str(model_id).split("/")[-1],
+                "model_ref": str(main_file),
+                "state": "stopped",
+                "pid": None,
+                "detail": f"Downloaded by Talven to {directory}",
+            })
+            saved = client.replace_models(models)
+            if not saved.get("ok"):
+                raise RuntimeError(saved.get("error", "The engine did not save the assignment."))
+            started = client.start_model("coding")
+            if not started.get("ok"):
+                raise RuntimeError(started.get("error", "The engine refused to start the model."))
+            self.show_toast("Coding model assigned and starting.", kind="success")
+            self.refresh_models()
+        except Exception as exc:
+            self.show_toast(f"Could not assign the model: {exc}", kind="error")
 
     def configure_talven_model(self, record):
         """Persist an explicit model role configuration through talven-engine."""
@@ -6487,13 +6804,13 @@ class TalvenWindow(QMainWindow):
                         messages = conversation.get("messages", [])
                         break
                 try:
-                    agent.load_history(messages, conversation_id=conv_id)
+                    agent.set_conversation(conv_id, messages)
                 except Exception:
-                    pass
-                try:
-                    agent._active_conversation_id = conv_id
-                except Exception:
-                    pass
+                    try:
+                        agent.load_history(messages, conversation_id=conv_id)
+                        agent._active_conversation_id = conv_id
+                    except Exception:
+                        pass
                 self._agents[conv_id] = agent
             return agent
         except Exception:
@@ -6520,8 +6837,7 @@ class TalvenWindow(QMainWindow):
             provider = build_provider(settings)
             agent = build_agent(provider, self.project_path, "developer", settings)
             messages = next((item.get("messages", []) for item in self.conversations if item.get("id") == conv_id), [])
-            agent.load_history(messages, conversation_id=conv_id)
-            agent._active_conversation_id = conv_id
+            agent.set_conversation(conv_id, messages)
             self._agents[key] = agent
             return agent
         except Exception as exc:
@@ -6574,8 +6890,18 @@ class TalvenWindow(QMainWindow):
 
         self.render_conversation()
         self._update_stop_visibility()
+        # A run in this chat may have paused on a question while the user was
+        # elsewhere.  Offer it again now that the chat is visible.
+        QTimer.singleShot(0, lambda cid=cid: self._offer_pending_question(cid))
 
     def render_conversation(self):
+        # Preserve a reader's scroll position: only follow the bottom when the
+        # view was already there (or the caller explicitly asked for it, e.g.
+        # after sending a message or opening a chat).
+        follow_bottom = self._is_near_bottom() or bool(
+            getattr(self, "_scroll_bottom_on_render", False))
+        self._scroll_bottom_on_render = False
+
         while self.chat_layout.count():
             item = self.chat_layout.takeAt(0)
             widget = item.widget()
@@ -6645,10 +6971,16 @@ class TalvenWindow(QMainWindow):
 
         self.chat_layout.addStretch()
 
-        QTimer.singleShot(
-            50,
-            self.scroll_chat_bottom
-        )
+        if follow_bottom:
+            QTimer.singleShot(0, self.scroll_chat_bottom)
+
+    def _is_near_bottom(self, threshold: int = 80) -> bool:
+        """True when the chat view is (close to) the newest message."""
+        try:
+            bar = self.chat_scroll.verticalScrollBar()
+            return (bar.maximum() - bar.value()) <= max(8, int(threshold))
+        except Exception:
+            return True
 
     def scroll_chat_bottom(self):
         bar = self.chat_scroll.verticalScrollBar()
@@ -6667,6 +6999,7 @@ class TalvenWindow(QMainWindow):
         self.active_conversation["messages"].append(message)
         self.active_conversation["updated"] = time.time()
 
+        self._scroll_bottom_on_render = True
         self.render_conversation()
 
         write_json(
@@ -6844,10 +7177,12 @@ class TalvenWindow(QMainWindow):
             self.agent.max_tokens = int(profile["max_tokens"])
         except Exception:
             profile_id = "balanced"
-        if hasattr(self.agent, "set_attachments"):
-            self.agent.set_attachments(list(self.pending_attachments))
         # Attachments belong to the message being sent: snapshot them into
-        # this run and clear the composer so the next chat starts clean.
+        # this run *before* clearing the composer, and render the snapshot in
+        # the transcript.  (Clearing first was why attachment names vanished.)
+        attachments_for_run = list(self.pending_attachments)
+        if hasattr(self.agent, "set_attachments"):
+            self.agent.set_attachments(attachments_for_run)
         self.pending_attachments = []
         self._refresh_attachment_label()
         # The workbench modes are project workflows.  Do not leave Build/Plan/
@@ -6895,8 +7230,8 @@ class TalvenWindow(QMainWindow):
         # Show the cleaned message in the conversation (without the passphrase).
         # Attached files remain local and read-only; show names rather than
         # dumping their contents into the transcript.
-        if self.pending_attachments:
-            names = ", ".join(Path(path).name or path for path in self.pending_attachments)
+        if attachments_for_run:
+            names = ", ".join(Path(path).name or path for path in attachments_for_run)
             display_text += f"\n\n[Attached for this task: {names}]"
         self.add_message("user", display_text)
         self.input.clear()
@@ -6992,15 +7327,9 @@ class TalvenWindow(QMainWindow):
         if not self.current_assistant_card:
             return
         self._stream_conv = conv_id
-        # Build mode writes source to durable Workspace artifacts.  Do not show
-        # partially streamed XML/code in the chat, where it looks like plain
-        # text and can be mistaken for a finished answer.
-        if getattr(self, "work_mode_selector", None) and self.work_mode_selector.currentText() == "Build":
-            self._stream_buffer = ""
-            if not getattr(self, "_build_stream_notice_shown", False):
-                self.current_assistant_card.set_text("_Talven is building project artifacts. Source will appear in Workspace → Artifacts when this step completes._")
-                self._build_stream_notice_shown = True
-            return
+        # Stream in every work mode, including Build.  Source files are still
+        # saved as artifacts by the agent; hiding the stream made a long Build
+        # run look frozen behind one static notice.
         self._stream_buffer = getattr(self, "_stream_buffer", "") + str(token)
         should_flush = (
             "\n\n" in self._stream_buffer
@@ -7023,12 +7352,27 @@ class TalvenWindow(QMainWindow):
         except Exception:
             pass
         try:
+            follow = self._is_near_bottom()
             self.current_assistant_card._stream_text = (
                 getattr(self.current_assistant_card, "_stream_text", "") + buf
             )
             self._stream_buffer = ""
             self.current_assistant_card.set_text(self.current_assistant_card._stream_text)
-            QTimer.singleShot(0, self.scroll_chat_bottom)
+            # Persist the visible partial answer (throttled) so a crash or
+            # force-close does not lose work the user already saw streaming.
+            now = time.time()
+            if now - getattr(self, "_last_partial_save", 0.0) >= 1.0:
+                self._last_partial_save = now
+                try:
+                    active_id = (self.active_conversation or {}).get("id", "")
+                    agent = self._agents.get(active_id)
+                    if agent is not None and getattr(agent, "session_state", None) is not None:
+                        agent.session_state.set_partial(
+                            self.current_assistant_card._stream_text)
+                except Exception:
+                    pass
+            if follow:
+                QTimer.singleShot(0, self.scroll_chat_bottom)
         except RuntimeError:
             self.current_assistant_card = None
             self._stream_buffer = ""
@@ -7149,20 +7493,84 @@ class TalvenWindow(QMainWindow):
                 return
             options = [str(o) for o in (payload.get("options", []) or []) if str(o).strip()]
             self.log_activity(f"Agent asks: {question[:120]}")
-            if options:
-                answer, ok = QInputDialog.getItem(
-                    self, "Talven needs your input", question,
-                    options, 0, True)
-            else:
-                answer, ok = QInputDialog.getText(
-                    self, "Talven needs your input", question)
-            if not ok or not str(answer).strip():
-                self.show_toast("Answer skipped — type it in chat anytime.")
-                return
-            self.input.setPlainText(f"My answer: {str(answer).strip()}")
-            QTimer.singleShot(100, self.send_message)
+            self._ask_pending_question(
+                conv_id or active_id,
+                question,
+                options,
+                str(payload.get("original_request", "") or ""),
+            )
         except Exception as exc:
             self.log_activity(f"Question dialog failed: {exc}")
+
+    def _offer_pending_question(self, conv_id):
+        """Re-offer an unanswered question when its chat is reopened."""
+        try:
+            from src.core.interaction import PendingQuestionStore
+
+            if not conv_id or (self.active_conversation or {}).get("id") != conv_id:
+                return
+            worker = self.workers.get(conv_id)
+            if worker is not None and worker.isRunning():
+                return
+            record = PendingQuestionStore().get(conv_id)
+            if not isinstance(record, dict) or not str(record.get("question", "")).strip():
+                return
+            self._ask_pending_question(
+                conv_id,
+                str(record.get("question", "")).strip(),
+                list(record.get("options") or []),
+                str(record.get("original_request", "") or ""),
+            )
+        except Exception as exc:
+            self.log_activity(f"Could not restore pending question: {exc}")
+
+    def _ask_pending_question(self, conv_id, question, options, original_request=""):
+        options = [str(o) for o in (options or []) if str(o).strip()]
+        if options:
+            answer, ok = QInputDialog.getItem(
+                self, "Talven needs your input", question, options, 0, True)
+        else:
+            answer, ok = QInputDialog.getText(
+                self, "Talven needs your input", question)
+        if not ok or not str(answer).strip():
+            # Keep the pending record so the question is offered again when
+            # this chat is reopened, instead of silently dropping it.
+            self.show_toast("Answer skipped — the question stays pending for this chat.")
+            return
+        self._resume_from_question(
+            conv_id, question, str(answer).strip(), original_request)
+
+    def _resume_from_question(self, conv_id, question, answer, original_request=""):
+        """Resume a paused run with the user's answer.
+
+        The answer is sent as a continuation that restates the original task,
+        and the durable pending-question record is cleared only once the new
+        run has been queued.
+        """
+        try:
+            from src.core.interaction import PendingQuestionStore
+            if self.active_conversation and self.active_conversation.get("id") == conv_id:
+                self.agent = self._conversation_agent(conv_id) or self.agent
+            if not self.agent or (self.workers.get(conv_id) is not None
+                                  and self.workers[conv_id].isRunning()):
+                self.show_toast(
+                    "Talven is not ready to continue yet — the question stays pending.")
+                return
+            record = PendingQuestionStore().pop(conv_id)
+            if not original_request and isinstance(record, dict):
+                original_request = str(record.get("original_request", "") or "")
+            try:
+                if getattr(self.agent, "session_state", None) is not None:
+                    self.agent.session_state.set_pending_question(None)
+            except Exception:
+                pass
+            prompt = f"Answer to your question \"{question}\": {answer}"
+            if original_request:
+                prompt += f"\n\nContinue the original task: {original_request}"
+            self.input.setPlainText(prompt)
+            QTimer.singleShot(100, self.send_message)
+        except Exception as exc:
+            self.log_activity(f"Could not resume paused run: {exc}")
 
     def _handle_ai_finished(self, result, conv_id=None, run_agent=None):
         self.send_button.setEnabled(True)
@@ -7173,6 +7581,53 @@ class TalvenWindow(QMainWindow):
         is_active = (conv_id == active_id) and conv_id != ""
         if run_agent is None:
             run_agent = self.agent
+
+        # Mirror a mode switch the model actually applied, and ask the user
+        # before honouring an escalation (Build) that the agent only queued.
+        if isinstance(result, dict):
+            applied_mode = str(result.get("mode_switch") or "").strip()
+            if applied_mode and hasattr(self, "work_mode_selector"):
+                try:
+                    self.work_mode_selector.setCurrentText(applied_mode)
+                    if run_agent is not None:
+                        run_agent.work_mode = applied_mode
+                    self.log_activity(f"Work mode changed to {applied_mode}")
+                except Exception:
+                    pass
+            queued_mode = str(result.get("pending_mode_switch") or "").strip()
+            if queued_mode and queued_mode != "Build":
+                if is_active and hasattr(self, "work_mode_selector"):
+                    self.work_mode_selector.setCurrentText(queued_mode)
+                    if run_agent is not None:
+                        run_agent.work_mode = queued_mode
+            elif queued_mode == "Build":
+                if is_active:
+                    try:
+                        from PyQt6.QtWidgets import QMessageBox
+
+                        choice = QMessageBox.question(
+                            self, "Switch to Build mode?",
+                            "The agent asked to switch to Build mode, which can "
+                            "write files and run commands. Allow this switch?",
+                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                            QMessageBox.StandardButton.No,
+                        )
+                        if choice == QMessageBox.StandardButton.Yes:
+                            self.work_mode_selector.setCurrentText("Build")
+                            if run_agent is not None:
+                                run_agent.work_mode = "Build"
+                            self.settings["work_mode"] = "Build"
+                            write_json(SETTINGS_FILE, self.settings)
+                            self.log_activity("Work mode changed to Build (approved)")
+                        else:
+                            self.log_activity("Build mode switch declined by user")
+                    except Exception as exc:
+                        self.log_activity(f"Mode-switch prompt failed: {exc}")
+                else:
+                    self.show_toast(
+                        "A background chat requested Build mode — open it to approve.")
+                if run_agent is not None:
+                    run_agent._pending_mode_switch = ""
 
         # Find the conversation this run belongs to (it may not be visible).
         target = None
@@ -7534,8 +7989,11 @@ class TalvenWindow(QMainWindow):
         self.active_conversation = branch
         write_json(CONVERSATIONS_FILE, self.conversations)
         if self.agent:
-            self.agent.load_history(msgs, conversation_id=branch["id"])
-            self.agent._active_conversation_id = branch["id"]
+            if hasattr(self.agent, "set_conversation"):
+                self.agent.set_conversation(branch["id"], msgs)
+            else:
+                self.agent.load_history(msgs, conversation_id=branch["id"])
+                self.agent._active_conversation_id = branch["id"]
         self.render_conversation()
         self.refresh_all()
         self.navigate(1)

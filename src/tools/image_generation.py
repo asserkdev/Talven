@@ -56,7 +56,7 @@ class ImageGenerationTool:
     def _local_diffusion(self, prompt, size, preset, settings, project_path):
         endpoint = str(settings.get("endpoint", "")).strip().rstrip("/")
         if not endpoint:
-            return {"success": False, "error": "A local diffusion endpoint is required. For Automatic1111, enter its server URL, for example http://127.0.0.1:7860."}
+            return {"success": False, "error": "No image backend endpoint is configured. For a local diffusion backend such as Automatic1111, enter its server URL in Settings, for example http://127.0.0.1:7860."}
         width, height = (int(part) for part in size.split("x"))
         try:
             response = requests.post(

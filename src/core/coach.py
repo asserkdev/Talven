@@ -54,6 +54,45 @@ class CoachReviewStore:
         os.replace(temporary, self.path)
         return review
 
+    def annotate(
+        self,
+        review_id: str,
+        decision: str,
+        note: str = "",
+        reviewer: str = "user",
+    ) -> Dict[str, Any] | None:
+        """Record a human decision on a review without rewriting its evidence.
+
+        The deterministic verdict describes what the evidence showed; the
+        human decision describes what the owner chose to do about it.  Keeping
+        both means an approval never erases a flagged risk.
+        """
+        allowed = {"accepted", "rejected", "changes_requested"}
+        if decision not in allowed:
+            raise ValueError(f"decision must be one of {sorted(allowed)}")
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(raw, list):
+            return None
+        updated = None
+        for item in raw:
+            if isinstance(item, dict) and str(item.get("id")) == str(review_id):
+                item["human_decision"] = decision
+                item["human_note"] = str(note or "")[:2000]
+                item["reviewer"] = str(reviewer or "user")[:120]
+                item["decided_at"] = _now()
+                updated = item
+                break
+        if updated is None:
+            return None
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(raw[:MAX_REVIEWS], ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temporary, self.path)
+        return updated
+
 
 class Coach:
     """Classify a run using evidence that Talven can show to its user."""
@@ -156,3 +195,23 @@ class Coach:
             "actions": action_records,
         }
         return self.store.save(review)
+
+    def decide(
+        self,
+        decision: str,
+        note: str = "",
+        review_id: str = "",
+    ) -> Dict[str, Any]:
+        """Apply a human Accept / Reject / Request-changes decision."""
+        if not review_id:
+            latest = self.store.latest()
+            review_id = str((latest or {}).get("id", ""))
+        if not review_id:
+            return {"success": False, "error": "No Coach review exists to decide on."}
+        try:
+            updated = self.store.annotate(review_id, decision, note)
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
+        if updated is None:
+            return {"success": False, "error": "Coach review not found."}
+        return {"success": True, "review": updated, "decision": decision}

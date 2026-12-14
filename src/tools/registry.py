@@ -1,8 +1,34 @@
 from __future__ import annotations
 
 import time
+import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+
+class _LocalSearchTool:
+    """Project text search adapter exposed as the ``search`` tool."""
+
+    def __init__(self, registry: "ToolRegistry") -> None:
+        self.registry = registry
+
+    def validate(self, inputs: Dict[str, Any]) -> bool:
+        return bool(str(inputs.get("query", inputs.get("text", ""))).strip())
+
+    def execute(self, project_id, inputs, project_path=None):
+        from src.search.text_search import text_search
+
+        query = str(inputs.get("query", inputs.get("text", ""))).strip()
+        if not query:
+            return {"success": False, "error": "No query"}
+        limit = min(max(int(inputs.get("max_results", 20) or 20), 1), 100)
+        root = project_path or str(self.registry.project_path)
+        rows = text_search(root, query, max_results=limit)
+        return {
+            "success": True,
+            "results": [{"title": row["path"], "snippet": row.get("match", query)} for row in rows],
+            "count": len(rows),
+        }
 
 
 class ToolRegistry:
@@ -11,6 +37,11 @@ class ToolRegistry:
 
     Tools registered here are available to the Agent.
     All file/terminal operations are sandboxed to project_path.
+
+    Every invocation is an *operation* with an id and a truthful outcome.
+    Automatic retries are only allowed for read-only/idempotent work; a tool
+    that may have written a file, run a command, changed Git, or submitted an
+    external action is never blindly repeated after an exception.
     """
 
     EXCLUDED_DIRS = {
@@ -32,14 +63,12 @@ class ToolRegistry:
         "linter":      "Run syntax checker. Input: {command}",
         "git":         "Git operations. Input: {action: status|diff|log}",
         "search":      "Search project files for text. Input: {query}",
-        "web_search":  "Search the web (Wikipedia + DuckDuckGo). Input: {query}",
+        "web_search":  "Search the current web through a configured provider (Brave/Tavily/Exa) or DuckDuckGo HTML. Input: {query, page?, count?}",
         "image_generate": "Generate an image through a configured local/cloud image backend. Input: {prompt, preset?, provider?}",
         "desktop_operator": "Operate any visible Windows app: discover installed apps, launch by name, manage windows (focus/maximize/minimize/close/move/resize), click, drag, scroll, type Unicode text, press any key or hotkey, screenshot, clipboard, wait, run Blender Python scripts, and drive Chrome/Edge browsers (navigate, click, type, evaluate JS, screenshot, tabs) via the DevTools protocol. Inspect visible windows first and target exactly one returned title. Never use terminals, credential prompts, or security apps.",
         "system":         "Interact with the device: sysinfo (OS/CPU/RAM/disk), processes (top list), process_info {pid}, terminate {pid} (non-critical PIDs only), notify {text} (attention beep + receipt).",
-        "request_mode_switch": "Request a mode switch (Ask/Plan/Build/Review). Input: {mode}",
-        "request_user_input": "Ask the user a question. Input: {question}",
-        "request_mode_switch": "Request a mode switch (Ask/Plan/Build/Review). Input: {mode}",
-        "request_user_input": "Ask the user a question. Input: {question}",
+        "request_mode_switch": "Request a mode switch (Ask/Plan/Build/Review/Uncensored). Input: {mode}. The application applies it; a sentence alone does not.",
+        "request_user_input": "Ask the user one necessary question and pause this run. Input: {question, options?}. Free-text answers are accepted.",
     }
 
     # Tool framework metadata: what each tool needs, what it may do,
@@ -66,19 +95,48 @@ class ToolRegistry:
                              "limitations": "Read-only actions (status/diff/log)."},
         "search":           {"version": "1.0", "requires": [], "permission": "read",
                              "limitations": "Project-local text search."},
-        "web_search":       {"version": "1.0", "requires": ["network"], "permission": "read",
-                             "limitations": "Public sources only; may be unavailable offline."},
+        "web_search":       {"version": "2.0", "requires": ["network"], "permission": "read",
+                             "limitations": "Public sources only; provider/key/quota failures are reported, never shown as empty results."},
         "image_generate":   {"version": "1.0", "requires": ["image-provider"], "permission": "write",
                              "limitations": "Needs an explicitly configured provider."},
         "desktop_operator": {"version": "2.0", "requires": ["windows", "setting-enabled"], "permission": "control",
                              "limitations": "One visible window at a time; terminals/credentials/security apps refused."},
         "system":           {"version": "1.0", "requires": ["windows"], "permission": "read/control",
                              "limitations": "terminate refuses system PIDs and critical Windows processes; needs an exact PID."},
-        "request_mode_switch": {"version": "1.0", "requires": [], "permission": "execute",
-                             "limitations": "Switches agent mode; requires user confirmation."},
-        "request_user_input": {"version": "1.0", "requires": [], "permission": "execute",
-                             "limitations": "Asks user a question; blocks until answered."},
+        "request_mode_switch": {"version": "2.0", "requires": [], "permission": "control",
+                             "limitations": "Changes the active agent/GUI mode; Build/Uncensored require user approval."},
+        "request_user_input": {"version": "2.0", "requires": [], "permission": "interaction",
+                             "limitations": "Pauses the current run; the answer resumes it."},
     }
+
+    # Retry/effect classification. `effect` is one of read_only, idempotent,
+    # side_effecting. Only read_only/idempotent operations may be retried, and
+    # only for an explicitly transient error.
+    TOOL_SAFETY: Dict[str, Dict[str, Any]] = {
+        "read_file":        {"effect": "read_only", "retry": 1, "timeout_s": 20},
+        "list_files":       {"effect": "read_only", "retry": 1, "timeout_s": 30},
+        "search":           {"effect": "read_only", "retry": 1, "timeout_s": 30},
+        "web_search":       {"effect": "read_only", "retry": 1, "timeout_s": 45},
+        "git":              {"effect": "read_only", "retry": 0, "timeout_s": 60},
+        "write_file":       {"effect": "side_effecting", "retry": 0, "timeout_s": 30},
+        "create_file":      {"effect": "side_effecting", "retry": 0, "timeout_s": 30},
+        "edit_file":        {"effect": "side_effecting", "retry": 0, "timeout_s": 30},
+        "terminal":         {"effect": "side_effecting", "retry": 0, "timeout_s": 300},
+        "test_runner":      {"effect": "side_effecting", "retry": 0, "timeout_s": 600},
+        "linter":           {"effect": "side_effecting", "retry": 0, "timeout_s": 120},
+        "image_generate":   {"effect": "side_effecting", "retry": 0, "timeout_s": 300},
+        "desktop_operator": {"effect": "side_effecting", "retry": 0, "timeout_s": 120},
+        "system":           {"effect": "side_effecting", "retry": 0, "timeout_s": 30},
+        "request_mode_switch": {"effect": "control", "retry": 0, "timeout_s": 5},
+        "request_user_input":  {"effect": "control", "retry": 0, "timeout_s": 5},
+    }
+
+    TRANSIENT_HINTS = (
+        "timeout", "timed out", "temporarily unavailable", "connection reset",
+        "connection aborted", "connection refused", "temporary failure",
+        "service unavailable", "too many requests", "rate limit", "econnreset",
+        "etimedout", "502", "503", "504",
+    )
 
     def __init__(self, project_path=None, desktop_operator_enabled: bool = False, *args, **kwargs):
         self.project_path = (
@@ -88,90 +146,61 @@ class ToolRegistry:
         self.desktop_operator_enabled = bool(desktop_operator_enabled)
         # Tool health monitoring: name → {runs, failures, last_error}.
         self._health: Dict[str, Dict[str, Any]] = {}
+        # Registration diagnostics: failures are isolated and visible.
+        self._registration_errors: Dict[str, str] = {}
         self._register_tools()
 
+    # ── registration ────────────────────────────────────────────────────────
+    def _register(self, name: str, factory) -> None:
+        """Register one tool. A failure here affects only this tool."""
+        try:
+            self._tools[name] = factory()
+        except Exception as exc:  # optional dependency / platform issue
+            self._tools[name] = None
+            self._registration_errors[name] = f"{type(exc).__name__}: {exc}"
+
     def _register_tools(self):
-        try:
-            from src.tools.file_ops import FileReadTool
-            self._tools["read_file"] = FileReadTool()
-        except Exception:
-            self._tools["read_file"] = None
-
-        try:
-            from src.tools.file_ops import FileWriteTool
-            self._tools["write_file"] = FileWriteTool()
-        except Exception:
-            self._tools["write_file"] = None
-
-        try:
-            from src.tools.file_ops import FileCreateTool
-            self._tools["create_file"] = FileCreateTool()
-        except Exception:
-            self._tools["create_file"] = None
-
-        try:
-            from src.tools.file_ops import FileEditTool
-            self._tools["edit_file"] = FileEditTool()
-        except Exception:
-            self._tools["edit_file"] = None
-
-        # list_files is registry-owned
+        from src.tools.file_ops import FileReadTool, FileWriteTool, FileCreateTool, FileEditTool
+        self._register("read_file", FileReadTool)
+        self._register("write_file", FileWriteTool)
+        self._register("create_file", FileCreateTool)
+        self._register("edit_file", FileEditTool)
         self._tools["list_files"] = self
 
-        try:
-            from src.tools.terminal import TerminalTool
-            self._tools["terminal"] = TerminalTool()
-        except Exception:
-            self._tools["terminal"] = None
+        from src.tools.terminal import TerminalTool
+        from src.tools.test_runner import TestRunnerTool
+        from src.tools.linter import LinterTool
+        from src.tools.git import GitTool
+        self._register("terminal", TerminalTool)
+        self._register("test_runner", TestRunnerTool)
+        self._register("linter", LinterTool)
+        self._register("git", GitTool)
 
-        try:
-            from src.tools.test_runner import TestRunnerTool
-            self._tools["test_runner"] = TestRunnerTool()
-        except Exception:
-            self._tools["test_runner"] = None
-
-        try:
-            from src.tools.linter import LinterTool
-            self._tools["linter"] = LinterTool()
-        except Exception:
-            self._tools["linter"] = None
-
-        try:
-            from src.tools.git import GitTool
-            self._tools["git"] = GitTool()
-        except Exception:
-            self._tools["git"] = None
-
-        try:
+        def _web_tools():
             from src.tools.web_search import WebSearchTool
-            web = WebSearchTool()
-            self._tools["search"] = web
-            self._tools["web_search"] = web
-        except Exception:
-            self._tools["search"] = None
-            self._tools["web_search"] = None
+            tool = WebSearchTool()
+            # `search` remains project text search; only web_search is web.
+            return tool
 
-        try:
-            from src.tools.image_generation import ImageGenerationTool
-            self._tools["image_generate"] = ImageGenerationTool()
-        except Exception:
-            self._tools["image_generate"] = None
+        self._register("web_search", _web_tools)
+        self._tools["search"] = _LocalSearchTool(self)
 
-        try:
-            from src.tools.desktop_operator import DesktopOperatorTool
-            self._tools["desktop_operator"] = DesktopOperatorTool(self.desktop_operator_enabled)
-        except Exception:
-            self._tools["desktop_operator"] = None
+        from src.tools.image_generation import ImageGenerationTool
+        self._register("image_generate", ImageGenerationTool)
 
-        try:
-            from src.tools.system_tool import SystemTool
-            from src.tools.request_mode_switch_tool import RequestModeSwitchTool
-            from src.tools.request_user_input_tool import RequestUserInputTool
-            self._tools["system"] = SystemTool()
-            self._tools["request_mode_switch"] = RequestModeSwitchTool()
-            self._tools["request_user_input"] = RequestUserInputTool()
-        except Exception:
-            self._tools["system"] = None
+        from src.tools.desktop_operator import DesktopOperatorTool
+        self._register("desktop_operator", lambda: DesktopOperatorTool(self.desktop_operator_enabled))
+
+        from src.tools.system_tool import SystemTool
+        from src.tools.request_mode_switch_tool import RequestModeSwitchTool
+        from src.tools.request_user_input_tool import RequestUserInputTool
+        self._register("system", SystemTool)
+        self._register("request_mode_switch", RequestModeSwitchTool)
+        self._register("request_user_input", RequestUserInputTool)
+
+    @property
+    def registration_errors(self) -> Dict[str, str]:
+        return dict(self._registration_errors)
 
     def list_tools(self) -> List[str]:
         return [name for name, tool in self._tools.items() if tool is not None]
@@ -190,12 +219,14 @@ class ToolRegistry:
                 "description": self.TOOL_DESCRIPTIONS.get(name, ""),
                 "type": type(tool).__name__ if tool else None,
                 "available": tool is not None,
+                "registration_error": self._registration_errors.get(name, ""),
             }
         return {
             n: {
                 "description": self.TOOL_DESCRIPTIONS.get(n, ""),
                 "type": type(t).__name__ if t else None,
                 "available": t is not None,
+                "registration_error": self._registration_errors.get(n, ""),
             }
             for n, t in self._tools.items()
         }
@@ -241,19 +272,43 @@ class ToolRegistry:
         )
         return {"success": True, "path": str(target), "files": files, "count": len(files)}
 
+    # ── invocation ──────────────────────────────────────────────────────────
+    def safety(self, name: str) -> Dict[str, Any]:
+        return dict(self.TOOL_SAFETY.get(name, {
+            "effect": "side_effecting", "retry": 0, "timeout_s": 120,
+        }))
+
+    @classmethod
+    def _is_transient(cls, text: str) -> bool:
+        lowered = str(text or "").lower()
+        return any(hint in lowered for hint in cls.TRANSIENT_HINTS)
+
     def execute(self, name: str, *args, **kwargs) -> Dict:
+        # Control-flow exceptions must reach the agent, never be converted into
+        # an ordinary tool failure and never be retried.
+        from src.core.interaction import AskUserNeeded
+
         if name == "list_files":
             inputs = kwargs.get("inputs") or (args[0] if args else {})
             if not isinstance(inputs, dict):
                 inputs = {}
+            operation_id = uuid.uuid4().hex
             try:
-                return self._list_files(inputs)
+                result = self._list_files(inputs)
+                result.setdefault("operation_id", operation_id)
+                self._record_health(name, bool(result.get("success", True)), "")
+                return result
             except Exception as exc:
-                return {"success": False, "error": str(exc)}
+                self._record_health(name, False, str(exc))
+                return {"success": False, "error": str(exc),
+                        "operation_id": operation_id, "outcome": "failed"}
 
         tool = self._tools.get(name)
         if tool is None:
-            return {"success": False, "error": f"Tool not available: {name}"}
+            reason = self._registration_errors.get(name, "")
+            detail = f" ({reason})" if reason else ""
+            return {"success": False, "error": f"Tool not available: {name}{detail}",
+                    "outcome": "not_started"}
 
         # Normalise positional/keyword argument forms
         project_id = kwargs.pop("project_id", None)
@@ -272,23 +327,58 @@ class ToolRegistry:
         if inputs is None:
             inputs = {}
         if not isinstance(inputs, dict):
-            return {"success": False, "error": f"{name} inputs must be a dict"}
+            return {"success": False, "error": f"{name} inputs must be a dict",
+                    "outcome": "not_started"}
         if project_path is None:
             project_path = str(self.project_path)
 
+        # Input validation where the tool provides it.
         try:
-            result = tool.execute(project_id, inputs, project_path)
-            self._record_health(name, bool((result or {}).get("success", True)), "")
-            return result
-        except Exception as exc:
-            # Retry once on transient failure
+            validator = getattr(tool, "validate", None)
+            if callable(validator) and validator(inputs) is False:
+                return {"success": False, "error": f"Invalid inputs for {name}.",
+                        "outcome": "not_started"}
+        except AskUserNeeded:
+            raise
+        except Exception:
+            pass
+
+        safety = self.safety(name)
+        retries = int(safety.get("retry", 0)) if safety.get("effect") in {"read_only", "idempotent"} else 0
+        operation_id = uuid.uuid4().hex
+        last_error = ""
+        attempt = 0
+
+        while True:
             try:
                 result = tool.execute(project_id, inputs, project_path)
-                self._record_health(name, bool((result or {}).get("success", True)), "")
+                if not isinstance(result, dict):
+                    result = {"success": True, "output": result}
+                result.setdefault("operation_id", operation_id)
+                result.setdefault("outcome", "completed" if result.get("success", True) else "failed")
+                self._record_health(name, bool(result.get("success", True)),
+                                    "" if result.get("success", True) else str(result.get("error", "")))
                 return result
-            except Exception as exc2:
-                self._record_health(name, False, str(exc2))
-                return {"success": False, "error": f"{type(exc2).__name__}: {exc2}"}
+            except AskUserNeeded:
+                raise
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                transient = self._is_transient(last_error)
+                if attempt < retries and transient:
+                    attempt += 1
+                    time.sleep(min(0.25 * (2 ** attempt), 2.0))
+                    continue
+                self._record_health(name, False, last_error)
+                return {
+                    "success": False,
+                    "error": last_error,
+                    "operation_id": operation_id,
+                    # An exception means the tool may have partially acted.
+                    # Callers must not claim clean rollback or clean failure.
+                    "outcome": "unknown" if safety.get("effect") == "side_effecting" else "failed",
+                    "retryable": bool(transient and safety.get("effect") in {"read_only", "idempotent"}),
+                    "retried": attempt,
+                }
 
     # ── Tool framework: health, metadata, dependencies ──────────────────
 
@@ -310,6 +400,7 @@ class ToolRegistry:
             "version": "1.0", "requires": [], "permission": "unknown",
             "limitations": "Undocumented tool.",
         }))
+        meta.update(self.safety(name))
         meta["name"] = name
         meta["available"] = self.has_tool(name)
         meta["description"] = self.TOOL_DESCRIPTIONS.get(name, "")
@@ -327,6 +418,8 @@ class ToolRegistry:
                 **health,
                 "success_rate": round((runs - health["failures"]) / runs, 3) if runs else 1.0,
             }
+            meta["registration_error"] = self._registration_errors.get(name, "")
             tools.append(meta)
         return {"tools": tools, "count": len(tools),
-                "available": sum(1 for t in tools if t["available"])}
+                "available": sum(1 for t in tools if t["available"]),
+                "registration_errors": dict(self._registration_errors)}

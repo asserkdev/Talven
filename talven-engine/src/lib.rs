@@ -53,6 +53,20 @@ pub struct ModelRecord {
     pub model_ref: Option<String>,
     pub estimated_ram_mib: u32,
     pub detail: String,
+    /// Native context window requested from the local runtime.
+    #[serde(default = "default_context_size")]
+    pub context_size: u32,
+    /// CPU threads requested from the local runtime.
+    #[serde(default = "default_threads")]
+    pub threads: u32,
+}
+
+fn default_context_size() -> u32 {
+    4096
+}
+
+fn default_threads() -> u32 {
+    8
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +96,8 @@ impl Default for EngineState {
                     model_ref: Some("Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:q5_k_m".to_owned()),
                     estimated_ram_mib: 7_500,
                     detail: "Recommended default coding model; not installed yet".to_owned(),
+                    context_size: 4096,
+                    threads: 8,
                 },
                 ModelRecord {
                     id: "reasoning".to_owned(),
@@ -93,6 +109,8 @@ impl Default for EngineState {
                     model_ref: Some("microsoft/phi-4 (GGUF Q4 required)".to_owned()),
                     estimated_ram_mib: 14_000,
                     detail: "Manual adviser only; not installed yet".to_owned(),
+                    context_size: 4096,
+                    threads: 8,
                 },
                 ModelRecord {
                     id: "vision".to_owned(),
@@ -104,6 +122,8 @@ impl Default for EngineState {
                     model_ref: Some("Moondream 1.4B GGUF".to_owned()),
                     estimated_ram_mib: 1_600,
                     detail: "Attachment-only local vision companion".to_owned(),
+                    context_size: 2048,
+                    threads: 4,
                 },
                 ModelRecord {
                     id: "image_generation".to_owned(),
@@ -115,6 +135,8 @@ impl Default for EngineState {
                     model_ref: None,
                     estimated_ram_mib: 0,
                     detail: "No compatible local image generator is configured".to_owned(),
+                    context_size: 0,
+                    threads: 0,
                 },
             ],
         }
@@ -136,7 +158,29 @@ impl EngineState {
             .ok_or_else(|| "Catalog has no parent folder".to_owned())?;
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         let data = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
-        fs::write(path, data).map_err(|error| error.to_string())
+        // Atomic replace: a crash or a concurrent reader must never observe a
+        // half-written catalogue.  Write a sibling temp file, then rename.
+        let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        fs::write(&temp, &data).map_err(|error| error.to_string())?;
+        match fs::rename(&temp, path) {
+            Ok(()) => Ok(()),
+            Err(rename_error) => {
+                // Windows can refuse a replace while another process holds the
+                // target open; retry briefly, then fall back to a direct write.
+                for _ in 0..5 {
+                    std::thread::sleep(Duration::from_millis(25));
+                    if fs::rename(&temp, path).is_ok() {
+                        return Ok(());
+                    }
+                    if fs::write(path, &data).is_ok() {
+                        let _ = fs::remove_file(&temp);
+                        return Ok(());
+                    }
+                }
+                let _ = fs::remove_file(&temp);
+                Err(rename_error.to_string())
+            }
+        }
     }
 }
 
@@ -223,8 +267,11 @@ fn engine_error(id: Option<String>, message: impl Into<String>) -> Response {
     }
 }
 
-/// Returns whether a local llama-compatible endpoint has accepted a TCP connection.
-/// It purposefully does not call a cloud service or upload any prompt content.
+/// Returns whether a local llama-compatible endpoint is actually serving.
+///
+/// A TCP connect alone is not readiness: a port can be open while the model is
+/// still loading, and llama.cpp answers `/health` with 503 until weights are
+/// resident.  This reads the HTTP status line and only accepts 2xx.
 fn endpoint_ready(endpoint: &str) -> bool {
     let address = endpoint
         .strip_prefix("http://")
@@ -234,7 +281,7 @@ fn endpoint_ready(endpoint: &str) -> bool {
     let Some(address) = address else {
         return false;
     };
-    let timeout = Duration::from_millis(400);
+    let timeout = Duration::from_millis(600);
     match address
         .parse()
         .ok()
@@ -243,10 +290,17 @@ fn endpoint_ready(endpoint: &str) -> bool {
         Some(mut stream) => {
             let _ = stream.set_read_timeout(Some(timeout));
             let _ = stream.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n");
-            let mut response = [0_u8; 24];
-            let _ = stream.read(&mut response);
+            let mut response = [0_u8; 128];
+            let read = stream.read(&mut response).unwrap_or(0);
             let _ = stream.shutdown(Shutdown::Both);
-            true
+            if read == 0 {
+                return false;
+            }
+            let status_line = String::from_utf8_lossy(&response[..read]);
+            let mut parts = status_line.lines().next().unwrap_or("").split_whitespace();
+            let protocol = parts.next().unwrap_or("");
+            let code = parts.next().unwrap_or("");
+            protocol.starts_with("HTTP/") && code.len() == 3 && code.starts_with('2')
         }
         None => false,
     }
@@ -310,6 +364,8 @@ fn start_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> R
         return engine_error(id, "Unknown Talven model role");
     };
     let model = &state.models[index];
+    let requested_context = model.context_size;
+    let requested_threads = model.threads;
     if !matches!(model.role, ModelRole::Coding | ModelRole::Reasoning) {
         return engine_error(
             id,
@@ -382,15 +438,25 @@ fn start_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> R
         );
     }
     let mut command = Command::new(server);
+    let context_size = if requested_context >= 512 {
+        requested_context
+    } else {
+        4096
+    };
+    let threads = if requested_threads >= 1 {
+        requested_threads
+    } else {
+        8
+    };
     command.args([
         "--host",
         "127.0.0.1",
         "--port",
         &port.to_string(),
         "--ctx-size",
-        "4096",
+        &context_size.to_string(),
         "--threads",
-        "8",
+        &threads.to_string(),
         "--log-verbosity",
         "2",
     ]);
@@ -478,11 +544,37 @@ fn stop_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> Re
         let result = Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .output();
-        if let Err(error) = result {
-            return engine_error(
+        let stop_error = match result {
+            Err(error) => Some(format!(
+                "Talven could not run the stop command for PID {pid}: {error}"
+            )),
+            Ok(output) if !output.status.success() && process_running(pid) => Some(format!(
+                "Windows refused to stop PID {pid}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )),
+            Ok(output)
+                if !output.status.success()
+                    && !String::from_utf8_lossy(&output.stderr)
+                        .to_ascii_lowercase()
+                        .contains("not found") =>
+            {
+                // Non-zero exit but the process is already gone: that is a
+                // successful stop, not a failure.
+                None
+            }
+            Ok(_) => None,
+        };
+        if let Some(error) = stop_error {
+            // Tell the truth: the process may still be running, so the model
+            // stays in its previous state instead of claiming "stopped".
+            state.models[index].detail = error.clone();
+            return Response {
                 id,
-                format!("Talven could not stop its recorded model process: {error}"),
-            );
+                ok: false,
+                event: "engine_error",
+                state: Some(state.clone()),
+                error: Some(error),
+            };
         }
     }
     state.models[index].pid = None;

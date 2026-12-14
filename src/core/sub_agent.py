@@ -20,7 +20,7 @@ import threading
 import time
 import datetime
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from src.llm.provider import LLMProvider
 from src.tools.registry import ToolRegistry
@@ -70,13 +70,17 @@ Available tools (use them to complete the goal):
 
 {context_section}
 
+Tool protocol: to call a tool, emit ONE JSON object on its own line and
+nothing else in that turn, for example:
+{{"tool": "read_file", "inputs": {{"path": "src/main.py"}}}}
+When the goal is complete, reply with a concise factual answer and no JSON.
+Never claim a tool ran unless you emitted the call and saw its result.
+
 Instructions:
 1. Complete the goal using the tools provided.
 2. If a tool fails, try an alternative approach.
 3. Give a concise, factual answer. No padding.
 4. If you cannot complete the goal, say exactly why.
-
-Respond with your findings after using any needed tools.
 """
 
     def __init__(
@@ -100,7 +104,7 @@ Respond with your findings after using any needed tools.
                 pass
 
     def _execute_tool(self, name: str, inputs: Dict) -> Dict:
-        """Execute a tool if it's in the allowed list."""
+        """Execute a tool if it is in this sub-agent's allowed list."""
         if self.task.tools and name not in self.task.tools:
             return {"success": False, "error": f"Tool {name!r} not in allowed list for this sub-agent"}
         return self.registry.execute(name, inputs)
@@ -108,14 +112,13 @@ Respond with your findings after using any needed tools.
     def _build_messages(self, extra_context: str = "") -> List[Dict]:
         tool_list = "\n".join(
             f"- {t}: {self.registry.TOOL_DESCRIPTIONS.get(t, t)}"
-            for t in (self.task.tools or list(self.registry.list_tools()))
+            for t in (self.task.tools or ["git", "test_runner", "list_files"])
         )
         context_section = ""
         if self.task.context:
             context_section = f"CONTEXT:\n{self.task.context}\n"
         if extra_context:
             context_section += f"\nPREVIOUS TOOL RESULTS:\n{extra_context}\n"
-
         system = self.PROMPT.format(
             today=_TODAY,
             goal=self.task.goal,
@@ -125,14 +128,71 @@ Respond with your findings after using any needed tools.
         return [{"role": "system", "content": system},
                 {"role": "user", "content": self.task.goal}]
 
+    @staticmethod
+    def _parse_tool_calls(response: str, allowed: List[str], limit: int = 2) -> List[Dict]:
+        """Extract structured tool calls from a model response.
+
+        Only JSON objects with a ``tool`` name and object ``inputs`` count.
+        A prose mention of a tool ("I could run git status") is not a call —
+        the old substring matcher executed tools that were merely mentioned.
+        """
+        import re as _re
+
+        candidates: List[Dict] = []
+        seen: set = set()
+        text = str(response or "")
+        blocks: List[Any] = _re.findall(
+            r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=_re.S)
+        # Also accept bare JSON objects, including nested ``inputs`` objects.
+        # A regex that stops at the first ``}`` misses every real tool call.
+        decoder = json.JSONDecoder()
+        for match in _re.finditer(r"\{", text):
+            try:
+                payload, _ = decoder.raw_decode(text[match.start():])
+            except (json.JSONDecodeError, ValueError):
+                continue
+            blocks.append(payload)
+        for block in blocks:
+            if isinstance(block, str):
+                try:
+                    block = json.loads(block)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+            if not isinstance(block, dict):
+                continue
+            calls = block.get("tool_calls")
+            payloads = calls if isinstance(calls, list) else [block]
+            for item in payloads:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("tool") or item.get("name") or "").strip()
+                inputs = item.get("inputs", item.get("arguments", {}))
+                if isinstance(inputs, str):
+                    try:
+                        inputs = json.loads(inputs)
+                    except (json.JSONDecodeError, TypeError):
+                        inputs = {}
+                if not isinstance(inputs, dict):
+                    inputs = {}
+                if not name or (allowed and name not in allowed):
+                    continue
+                key = (name, json.dumps(inputs, sort_keys=True, default=str))
+                if key in seen:
+                    continue
+                seen.add(key)
+                candidates.append({"tool": name, "inputs": inputs})
+                if len(candidates) >= limit:
+                    return candidates
+        return candidates
+
     def run(self) -> SubAgentResult:
         start = time.monotonic()
         try:
             tool_context = ""
             tool_calls = 0
 
-            # Simple agentic loop for the sub-agent (max 3 tool calls)
-            for _ in range(self.task.max_tool_calls):
+            # Simple agentic loop for the sub-agent (bounded tool calls).
+            while tool_calls < max(1, int(self.task.max_tool_calls or 1)):
                 messages = self._build_messages(tool_context)
                 try:
                     response = self.llm.chat(messages, temperature=0.2, max_tokens=512)
@@ -147,43 +207,12 @@ Respond with your findings after using any needed tools.
                         duration_seconds=time.monotonic() - start,
                     )
 
-                # Check if the response requests a tool call.
-                # Word-boundary matching: plain substring checks misfire
-                # ("git" inside "legitimate"). An empty tool list means
-                # the default read-only set, never "no tools at all".
-                import re as _re
-                lowered = response.lower()
-                candidate_tools = self.task.tools or ["git", "test_runner", "list_files"]
-                tool_called = False
-                for tool_name in candidate_tools:
-                    if not _re.search(r"(?<![a-z0-9_])" + _re.escape(tool_name) + r"(?![a-z0-9_])", lowered):
-                        continue
-                        # Try to extract simple inputs from the response
-                        # For now just run the most obvious tool for common patterns
-                        if tool_name == "git" and "status" in response.lower():
-                            result = self._execute_tool("git", {"action": "status"})
-                            tool_context += f"\n{tool_name}: {json.dumps(result, indent=2)[:800]}\n"
-                            self._tool_results.append({"tool": tool_name, "result": result})
-                            tool_called = True
-                            tool_calls += 1
-                            break
-                        elif tool_name == "test_runner":
-                            result = self._execute_tool("test_runner", {"command": "python -m pytest -q --tb=short"})
-                            tool_context += f"\n{tool_name}: {json.dumps(result, indent=2)[:1500]}\n"
-                            self._tool_results.append({"tool": tool_name, "result": result})
-                            tool_called = True
-                            tool_calls += 1
-                            break
-                        elif tool_name == "list_files":
-                            result = self._execute_tool("list_files", {"path": "."})
-                            tool_context += f"\n{tool_name}: {json.dumps(result, indent=2)[:800]}\n"
-                            self._tool_results.append({"tool": tool_name, "result": result})
-                            tool_called = True
-                            tool_calls += 1
-                            break
-
-                if not tool_called:
-                    # No more tool calls needed — we have a final answer
+                allowed = list(self.task.tools or ["git", "test_runner", "list_files"])
+                requested = self._parse_tool_calls(
+                    response, allowed, limit=max(1, self.task.max_tool_calls - tool_calls)
+                )
+                if not requested:
+                    # No structured call: this is the final answer.
                     return SubAgentResult(
                         goal=self.task.goal,
                         success=True,
@@ -191,6 +220,21 @@ Respond with your findings after using any needed tools.
                         tool_results=self._tool_results,
                         duration_seconds=time.monotonic() - start,
                     )
+
+                for call in requested:
+                    name, inputs = call["tool"], call["inputs"]
+                    if name not in allowed:
+                        continue
+                    self._emit(f"{name} {json.dumps(inputs)[:120]}")
+                    result = self._execute_tool(name, inputs)
+                    self._tool_results.append({"tool": name, "inputs": inputs, "result": result})
+                    tool_context += (
+                        f"\n{name} {json.dumps(inputs)[:200]} -> "
+                        f"{json.dumps(result, default=str)[:1500]}\n"
+                    )
+                    tool_calls += 1
+                    if not result.get("success", False) and tool_calls >= self.task.max_tool_calls:
+                        break
 
             # Ran all tool calls, generate final summary
             messages = self._build_messages(tool_context)

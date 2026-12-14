@@ -187,14 +187,10 @@ def apply_settings_overrides(settings: dict) -> dict:
     return applied
 
 
-class AskUserNeeded(Exception):
-    """Raised by the ask_user tool: the run pauses here and resumes with
-    the user's answer. The GUI presents the question + options."""
-
-    def __init__(self, question: str, options=None):
-        super().__init__(question)
-        self.question = str(question or "").strip()[:500]
-        self.options = [str(o)[:160] for o in (options or [])][:8]
+# The interaction contract lives in one module so the tool registry, the agent,
+# and the GUI all raise/catch exactly the same class.  Re-exported here for
+# backwards compatibility with existing imports of agent.AskUserNeeded.
+from src.core.interaction import AskUserNeeded  # noqa: E402
 
 def _extract_command(text: str):
     """
@@ -258,7 +254,7 @@ _PARALLEL_TOOLS = {
     "get_time", "calculate", "project_profile", "project_health",
     "list_capabilities", "query_knowledge", "list_tasks", "list_goals",
     "list_skills", "git", "summarize", "diff_file", "developer", "status",
-    "ask_user", "decide", "learn_url",
+    "decide", "learn_url",
 }
 
 ELITE_WORKFLOWS = {
@@ -335,7 +331,7 @@ def _format_memory(memories: List[Dict]) -> str:
         return "(none)"
     return "\n".join(
         f"- {m.get('text', m.get('content', ''))}"
-        for m in memories[-15:]
+        for m in memories[:15]
         if m.get('text') or m.get('content')
     ) or "(none)"
 
@@ -727,6 +723,10 @@ class Agent:
         self._project_summary: str = ""
         self._active_conversation_id = ""
         self._mission_goal_id = ""
+        # Applied/queued work-mode changes requested by the model mid-run.  The
+        # GUI mirrors these so the visible selector never lies about the mode.
+        self._last_mode_switch = ""
+        self._pending_mode_switch = ""
 
     # ── Public interface ─────────────────────────────────────────────────────
 
@@ -1075,6 +1075,28 @@ class Agent:
         if conversation_id and conversation_id != self._elite_conversation_id:
             self.developer_unlocked = False
 
+    def set_conversation(self, conversation_id: str, messages: Optional[List[Dict]] = None) -> None:
+        """Bind this agent to one conversation and load its isolated state.
+
+        Two chats running at once must never share a session file, a pending
+        question, or a partial answer, so every switch reloads the state that
+        belongs to the conversation being opened.
+        """
+        conversation_id = str(conversation_id or "")
+        self._active_conversation_id = conversation_id
+        if messages is not None:
+            self.load_history(messages, conversation_id=conversation_id)
+        if not conversation_id:
+            return
+        try:
+            state = SessionState.for_conversation(conversation_id)
+            # Preserve a developer unlock already granted for this session.
+            if self.session_state.developer_unlocked and not state.developer_unlocked:
+                state.developer_unlocked = True
+            self.session_state = state
+        except Exception:
+            pass
+
     def check_passphrase(self, text: str) -> bool:
         """
         Silently detect activate or deactivate passphrase commands.
@@ -1137,6 +1159,25 @@ class Agent:
             return blocked
         result = self._execute_tool_raw(name, inputs)
         if isinstance(result, dict):
+            # A mode switch is real state, not a sentence.  Ask/Plan/Review
+            # apply immediately; Build requires visible user approval and is
+            # queued for the GUI instead of being applied silently.
+            if name == "request_mode_switch" and result.get("success"):
+                from src.core.interaction import normalize_mode
+                mode = normalize_mode(result.get("mode"))
+                if mode:
+                    if result.get("requires_approval"):
+                        self._pending_mode_switch = mode
+                        result["applied"] = False
+                        result["message"] = (
+                            f"{mode} mode requires user approval; the request was queued."
+                        )
+                    else:
+                        self.work_mode = mode
+                        self._last_mode_switch = mode
+                        self._pending_mode_switch = ""
+                        result["applied"] = True
+                        self._record_trace(f"Work mode changed to {mode}", "mode")
             self.coach_actions.append(self.coach.assess_action(
                 name, inputs, result, self.capabilities.decision(name)))
             self.coach_actions = self.coach_actions[-100:]
@@ -1233,49 +1274,43 @@ class Agent:
     def _t_remember(self, inputs: Dict) -> Dict:
         if not self.memory_enabled:
             return {"success": False, "error": "Persistent memory is disabled in settings."}
-        text = inputs.get("text", inputs.get("fact", "")).strip()
+        text = str(inputs.get("text", inputs.get("fact", ""))).strip()
         if not text:
             return {"success": False, "error": "No text provided"}
-        # Reject speculative/hallucinated memories
-        speculative = ["probably", "might", "i think", "maybe", "could be"]
-        if any(word in text.lower() for word in speculative):
-            return {"success": False, "error": "Memory must be factual, not speculative."}
-        kind = str(inputs.get("kind", "")).strip()[:40]
-        mems = _load_json(MEMORY_FILE, [])
-        mems.insert(0, {"text": text, "created": _TODAY,
-                        "ts": datetime.datetime.now().isoformat(),
-                        "kind": kind or "fact"})
-        _atomic_write(MEMORY_FILE, mems)
-        return {"success": True, "message": f"Remembered: {text}"}
+        kind = str(inputs.get("kind", "") or "fact").strip()[:40] or "fact"
+        from src.core.memory_store import add_memory
+        return add_memory(
+            MEMORY_FILE,
+            text,
+            kind=kind,
+            scope=str(inputs.get("scope", "") or ""),
+            source_conversation=str(getattr(self, "_active_conversation_id", "") or ""),
+        )
 
     def _t_recall(self, inputs: Dict) -> Dict:
         if not self.memory_enabled:
             return {"success": False, "error": "Persistent memory is disabled in settings."}
-        q = inputs.get("query", inputs.get("text", "")).strip().lower()
-        mems = _load_json(MEMORY_FILE, [])
-        limit = getattr(self, "recall_limit", 10)
-        matches = [m for m in mems if q in m.get("text","").lower()] if q else mems[:limit]
-        texts = [m.get("text","") for m in matches[:limit]]
-        return {"success": True, "results": [{"title": t, "snippet": t} for t in texts],
-                "message": f"Found {len(texts)} memories"}
+        query = str(inputs.get("query", inputs.get("text", ""))).strip()
+        limit = int(getattr(self, "recall_limit", 10) or 10)
+        from src.core.memory_store import recall_memories
+        matches = recall_memories(MEMORY_FILE, query, limit=limit)
+        return {
+            "success": True,
+            "results": [{"title": m["text"], "snippet": m["text"],
+                         "kind": m.get("kind", "fact")} for m in matches],
+            "message": f"Found {len(matches)} memories",
+        }
 
     def _t_forget(self, inputs: Dict) -> Dict:
         """Remove persistent memories by exact text, case-insensitive query, or all."""
         if not self.memory_enabled:
             return {"success": False, "error": "Persistent memory is disabled in settings."}
-        query = str(inputs.get("query", inputs.get("text", ""))).strip()
-        clear_all = bool(inputs.get("all", False))
-        if not query and not clear_all:
-            return {"success": False, "error": "Provide memory text/query, or all=true to clear memory."}
-        mems = _load_json(MEMORY_FILE, [])
-        if clear_all:
-            removed, remaining = len(mems), []
-        else:
-            needle = query.casefold()
-            remaining = [m for m in mems if needle not in str(m.get("text", m.get("content", ""))).casefold()]
-            removed = len(mems) - len(remaining)
-        _atomic_write(MEMORY_FILE, remaining)
-        return {"success": True, "removed": removed, "message": f"Removed {removed} memory entr{'y' if removed == 1 else 'ies'}."}
+        from src.core.memory_store import forget_memories
+        return forget_memories(
+            MEMORY_FILE,
+            query=str(inputs.get("query", inputs.get("text", ""))).strip(),
+            all_items=bool(inputs.get("all", False)),
+        )
 
     def _t_calculate(self, inputs: Dict) -> Dict:
         expr = inputs.get("expression", inputs.get("expr", "")).strip()
@@ -1932,7 +1967,13 @@ class Agent:
         options = inputs.get("options", []) or []
         if isinstance(options, str):
             options = [options]
-        raise AskUserNeeded(question, [str(o) for o in options if str(o).strip()])
+        raise AskUserNeeded(
+            question,
+            [str(o) for o in options if str(o).strip()],
+            conversation_id=str(getattr(self, "_active_conversation_id", "") or ""),
+            run_id=str(inputs.get("run_id", "") or ""),
+            original_request=str(getattr(self, "_current_request", "") or ""),
+        )
 
     def _t_decide(self, inputs: Dict) -> Dict:
         """Think out loud: record the decision, options weighed, and why.
@@ -2488,6 +2529,34 @@ class Agent:
         return any(re.search(r"(?<!\w)" + re.escape(signal) + r"(?!\w)", words)
                    for signal in signals)
 
+    def _effective_context_size(self) -> int:
+        """The model's real context window, or a conservative 4096 default."""
+        size = int(getattr(self, "context_size", 0) or 0)
+        if size >= 512:
+            return size
+        try:
+            settings = _load_json(DATA_DIR / "talven_settings.json", {})
+            candidates = [
+                settings.get("context_size"),
+                settings.get("model_context_size"),
+                settings.get("max_context_tokens"),
+            ]
+            state = _load_json(DATA_DIR / "talven_engine_state.json", {})
+            if isinstance(state, dict):
+                candidates.append(state.get("context_size"))
+                active = state.get("active_model")
+                if isinstance(active, dict):
+                    candidates.append(active.get("context_size"))
+            for value in candidates:
+                try:
+                    if value and int(value) >= 512:
+                        return int(value)
+                except (TypeError, ValueError):
+                    continue
+        except Exception:
+            pass
+        return 4096
+
     def _generation_tokens(self, messages: List[Dict], coding_task: bool) -> int:
         """Use a conservative per-artifact budget for fragile local endpoints."""
         if not coding_task:
@@ -2503,36 +2572,35 @@ class Agent:
         return max(384, min(self.max_tokens, available))
 
     @staticmethod
-    def _fit_local_context(messages: List[Dict], max_chars: int = 6_500) -> List[Dict]:
-        """Keep a 4k-context local server below its hard request limit.
+    def _fit_local_context(
+        messages: List[Dict],
+        max_chars: int = 6_500,
+        *,
+        context_size: int = 0,
+        reserve_output: int = 768,
+    ) -> List[Dict]:
+        """Fit the *request* into the model's real context budget.
 
-        This limits *request context*, never the project's architecture or the
-        amount of code Talven can write over a resumable artifact run.
+        The budget is expressed in tokens when the runtime reports a context
+        size; otherwise the legacy character ceiling is converted with the same
+        conservative estimate.  The full conversation is never truncated —
+        only what is sent to the model, and the omission is announced in-band.
         """
-        if sum(len(str(item.get("content", ""))) for item in messages) <= max_chars:
+        from src.core.context_budget import fit_messages
+
+        if not messages:
             return messages
-        system = next((item for item in messages if item.get("role") == "system"), None)
-        user = next((item for item in reversed(messages) if item.get("role") == "user"), None)
-        compact: List[Dict] = []
-        if system:
-            system_text = str(system.get("content", ""))
-            # Keep the identity/safety contract at the start and the operating
-            # lane/action protocol at the end. A front-only slice silently
-            # dropped the instructions that distinguish chat from Build mode.
-            compact_system = system_text[:3_600]
-            if len(system_text) > 4_300:
-                compact_system += "\n\n[condensed]\n" + system_text[-700:]
-            compact.append({"role": "system", "content": compact_system})
-        # Preserve only the recent exchange and current task; older history has
-        # already been recorded in checkpoints, task state, and project files.
-        for item in messages[-4:]:
-            if item is user or item is system:
-                continue
-            content = str(item.get("content", ""))
-            compact.append({"role": item.get("role", "user"), "content": content[-350:]})
-        if user:
-            compact.append({"role": "user", "content": str(user.get("content", ""))[-2_000:]})
-        return compact
+        if context_size and context_size >= 512:
+            fitted, _report = fit_messages(messages, context_size, reserve_output)
+            return fitted
+        total = sum(len(str(item.get("content", ""))) for item in messages)
+        if total <= max_chars:
+            return messages
+        estimated_context = max(512, int(max_chars / 3.5))
+        fitted, _report = fit_messages(
+            messages, estimated_context, min(reserve_output, estimated_context // 3)
+        )
+        return fitted
 
     @staticmethod
     def _compact_recovery_messages(messages: List[Dict]) -> List[Dict]:
@@ -2621,6 +2689,7 @@ class Agent:
             if checkpoint_id:
                 self.checkpoints.update(checkpoint_id, **changes)
         self._stop_event.clear()
+        self._last_mode_switch = ""
 
         try:
             all_tool_results: List[Dict] = []
@@ -2638,6 +2707,7 @@ class Agent:
             # COMPLETE verdict (bounded, see the gate).
             chain_defers = 0
             original_request = clean
+            self._current_request = original_request
             coding_task = self._is_coding_task(clean)
             coding_sprint = self.work_mode == "Build" and self._is_coding_sprint(clean)
             mission_request = coding_task and self._is_mission_request(clean)
@@ -2844,7 +2914,11 @@ class Agent:
                 emit("Thinking...")
                 self._current_operation = "thinking"
                 context = self._build_context(clean, plan, all_tool_results)
-                messages = self._fit_local_context(self._build_messages(clean, context))
+                messages = self._fit_local_context(
+                    self._build_messages(clean, context),
+                    context_size=self._effective_context_size(),
+                    reserve_output=min(self.max_tokens, 1024),
+                )
 
                 emit("Generating...")
                 self._current_operation = "generating"
@@ -3266,11 +3340,14 @@ class Agent:
                 "completion": completion,
                 "coach_review": self.last_coach_review,
                 "stopped": was_stopped,
+                "mode_switch": self._last_mode_switch,
+                "pending_mode_switch": self._pending_mode_switch,
             }
 
         except AskUserNeeded as ask:
-            # The agent asked the user something mid-run: pause cleanly and
-            # hand the question to the UI, which resumes with their answer.
+            # The agent asked the user something mid-run: pause cleanly, keep a
+            # durable record for *this* conversation, and resume with the
+            # answer instead of treating the question as a finished turn.
             try:
                 self._current_operation = "idle"
             except Exception:
@@ -3278,6 +3355,22 @@ class Agent:
             question_text = "**I need your input to continue.**\n\n" + ask.question
             if ask.options:
                 question_text += "\n\nOptions:\n" + "\n".join(f"- {o}" for o in ask.options)
+            conversation_id = ask.conversation_id or getattr(self, "_active_conversation_id", "")
+            record: Dict[str, Any] = {}
+            try:
+                from src.core.interaction import PendingQuestionStore
+                record = PendingQuestionStore().put(
+                    conversation_id,
+                    ask.question,
+                    ask.options,
+                    run_id=ask.run_id,
+                    original_request=ask.original_request or original_request,
+                    checkpoint_id=checkpoint_id,
+                )
+                self.session_state.set_pending_question(record)
+                self.session_state.set_partial(question_text)
+            except Exception:
+                record = {}
             try:
                 self.add_to_history("user", original_request)
                 self.add_to_history("assistant", question_text)
@@ -3287,7 +3380,14 @@ class Agent:
             except Exception:
                 pass
             return {"success": True, "response": question_text,
-                    "ask_user": {"question": ask.question, "options": ask.options},
+                    "ask_user": {
+                        "question": ask.question,
+                        "options": ask.options,
+                        "conversation_id": conversation_id,
+                        "run_id": record.get("id") or ask.run_id,
+                        "checkpoint_id": checkpoint_id,
+                    },
+                    "mode_switch": self._last_mode_switch,
                     "iterations": iteration, "checkpoint_id": checkpoint_id,
                     "artifacts": list(dict.fromkeys(execution_files))}
 
