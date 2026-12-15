@@ -26,6 +26,15 @@ DEFAULT_QUESTION_STORE = PROJECT_ROOT / "data" / "pending_questions.json"
 
 VALID_WORK_MODES = ("Ask", "Plan", "Build", "Review", "Uncensored")
 
+# Modes that can write files and execute commands.  ``Uncensored`` is a real
+# fifth mode with the same full capability set as Build, not a relabelled
+# selector entry: the requirement is that it can ask, plan, build and review.
+FULL_CAPABILITY_MODES = frozenset({"Build", "Uncensored"})
+
+# Escalating into a mode that can change the machine is never applied silently.
+# The agent queues the request and the GUI asks the user.
+APPROVAL_REQUIRED_MODES = frozenset({"Build", "Uncensored"})
+
 
 class AskUserNeeded(Exception):
     """Raised inside a tool call to pause the active run for user input."""
@@ -165,3 +174,13 @@ def normalize_mode(value: Any) -> str:
         if text.casefold() == mode.casefold():
             return mode
     return ""
+
+
+def can_modify(mode: Any) -> bool:
+    """True when the mode may write files or run commands."""
+    return normalize_mode(mode) in FULL_CAPABILITY_MODES
+
+
+def requires_approval(mode: Any) -> bool:
+    """True when switching into the mode needs explicit user approval."""
+    return normalize_mode(mode) in APPROVAL_REQUIRED_MODES

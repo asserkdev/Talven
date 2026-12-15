@@ -9,8 +9,10 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-MODE_NAMES = ("Ask", "Plan", "Build", "Review")
-APPROVAL_REQUIRED = {"Build"}
+from src.core.interaction import APPROVAL_REQUIRED_MODES, VALID_WORK_MODES
+
+MODE_NAMES = VALID_WORK_MODES
+APPROVAL_REQUIRED = APPROVAL_REQUIRED_MODES
 
 
 class RequestModeSwitchTool:
@@ -24,7 +26,10 @@ class RequestModeSwitchTool:
         if not mode:
             return {
                 "success": False,
-                "error": f"Unknown work mode: {requested or '(empty)'}. Choose Ask, Plan, Build, or Review.",
+                "error": (
+                    f"Unknown work mode: {requested or '(empty)'}. "
+                    f"Choose {', '.join(MODE_NAMES[:-1])}, or {MODE_NAMES[-1]}."
+                ),
                 "available_modes": list(MODE_NAMES),
             }
         return {

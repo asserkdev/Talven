@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict
 from typing import Any, Dict, Iterable, List
 
+from src.core.interaction import FULL_CAPABILITY_MODES
+
 
 MODEL_PROFILES: Dict[str, Dict[str, Any]] = {
     "quick": {"label": "Quick chat", "context_size": 2048, "threads": 6, "max_tokens": 512},
@@ -55,7 +57,7 @@ class OperatingSystem:
             return "REVIEW"
         if work_mode == "Plan":
             return "PLAN"
-        if work_mode == "Build" and any(word in text for word in ("fix", "implement", "write ", "create ", "edit ", "code", "test")):
+        if work_mode in FULL_CAPABILITY_MODES and any(word in text for word in ("fix", "implement", "write ", "create ", "edit ", "code", "test")):
             return "BUILD"
         if any(word in text for word in ("search", "latest", "research", "look up", "diagnose")):
             return "INVESTIGATE"

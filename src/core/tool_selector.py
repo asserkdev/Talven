@@ -78,8 +78,10 @@ def _inputs_are_valid(tool: str, inputs: Dict) -> bool:
             return False
     if tool == "git" and inputs.get("action") not in {"status", "diff", "log"}:
         return False
-    if tool == "request_mode_switch" and inputs.get("mode") not in {"Ask", "Plan", "Build", "Review"}:
-        return False
+    if tool == "request_mode_switch":
+        from src.core.interaction import normalize_mode
+        if not normalize_mode(inputs.get("mode")):
+            return False
     return True
 
 

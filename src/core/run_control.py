@@ -9,13 +9,15 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from src.core.interaction import FULL_CAPABILITY_MODES
+
 
 DEFAULT_LIMITS = {"max_minutes": 30, "max_tool_calls": 12, "max_files": 20}
 
 
 def _purpose(request: str, work_mode: str) -> str:
     text = request.strip().replace("\n", " ")
-    if work_mode == "Build":
+    if work_mode in FULL_CAPABILITY_MODES:
         return f"Build or repair the requested result: {text[:180]}"
     if work_mode == "Review":
         return f"Inspect and report evidence for: {text[:180]}"
@@ -34,7 +36,7 @@ def draft_run_control(request: str, work_mode: str = "Build", workflow: str = "A
                 pass
     lowered = request.casefold()
     steps: List[str] = ["Understand the request and inspect only relevant project evidence."]
-    if work_mode == "Build":
+    if work_mode in FULL_CAPABILITY_MODES:
         steps.append("Make the smallest safe implementation or repair.")
         steps.append("Verify the saved result and report what actually changed.")
     elif work_mode == "Review":
@@ -49,7 +51,7 @@ def draft_run_control(request: str, work_mode: str = "Build", workflow: str = "A
         "The response distinguishes completed work from suggestions.",
         "Every command or verification that ran reports its real result.",
     ]
-    if work_mode == "Build":
+    if work_mode in FULL_CAPABILITY_MODES:
         done.insert(0, "Any claimed output file exists inside the selected project.")
     return {
         "purpose": _purpose(request, work_mode),

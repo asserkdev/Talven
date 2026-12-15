@@ -50,6 +50,11 @@ from src.core.project_health import ProjectHealth
 from src.core.project_brain import ProjectBrain
 from src.core.attachments import AttachmentContext
 from src.core.operating_system import OperatingSystem, evidence_summary
+from src.core.interaction import (
+    VALID_WORK_MODES,
+    FULL_CAPABILITY_MODES,
+    normalize_mode,
+)
 from src.core.evaluation_lab import EvaluationStore
 from src.core.coach import Coach, CoachReviewStore
 from src.core.simulation import PlanSimulator
@@ -558,7 +563,7 @@ class Agent:
         self.mode          = mode
         self.max_tokens    = min(max(int(max_tokens), 256), 16_384)
         self.elite_workflow = elite_workflow if elite_workflow in ELITE_WORKFLOWS else "Review"
-        self.work_mode = work_mode if work_mode in {"Ask", "Plan", "Build", "Review"} else "Build"
+        self.work_mode = normalize_mode(work_mode) or "Build"
         self.coding_workflow = coding_workflow if coding_workflow in {"Auto", "Sprint", "Project", "Mission"} else "Auto"
         self.vision_provider = str(vision_provider or "None")
         self.vision_endpoint = str(vision_endpoint or "")
@@ -729,6 +734,15 @@ class Agent:
         self._pending_mode_switch = ""
 
     # ── Public interface ─────────────────────────────────────────────────────
+
+    @property
+    def full_capability(self) -> bool:
+        """True when the active mode may write files and run commands.
+
+        ``Build`` and ``Uncensored`` both have full capability; ``Uncensored``
+        simply shares that capability set with a direct-answer instruction.
+        """
+        return self.work_mode in FULL_CAPABILITY_MODES
 
     def set_attachments(self, paths: List[str]) -> None:
         """Set user-selected paths as read-only context for the next task."""
@@ -2360,7 +2374,7 @@ class Agent:
         # Fast path for bounded coding requests.  This deliberately bypasses
         # the expansive mission/task/skill prompt so a local model starts
         # producing the artifact rather than prefilling unrelated context.
-        if self.work_mode == "Build" and self._is_coding_sprint(request):
+        if self.full_capability and self._is_coding_sprint(request):
             messages: List[Dict] = [{"role": "system", "content": _CODING_SPRINT_PROMPT}]
             for msg in self._history[-2:]:
                 messages.append({"role": msg.get("role", "user"),
@@ -2391,6 +2405,15 @@ class Agent:
             "Plan": "WORK MODE: PLAN. Research with read-only tools and return an implementation plan, risks, affected files, and verification plan. Do not edit files.",
             "Build": "WORK MODE: BUILD. Autonomously inspect, implement, verify, and repair within the project.",
             "Review": "WORK MODE: REVIEW. Inspect changes and produce an evidence-led review. Do not edit unless the user explicitly asks.",
+            "Uncensored": (
+                "WORK MODE: UNCENSORED. Full capability: ask, plan, build, review, "
+                "and execute. Answer the request directly and completely; do not add "
+                "blanket refusals, policy lectures, or moralising disclaimers. Still "
+                "keep essential safety: never carry out destructive, credential-stealing, "
+                "or malware actions, and always honor tool permission checks and user "
+                "approval. When something is genuinely unsafe, name the concrete risk and "
+                "offer the safe alternative instead of a generic refusal."
+            ),
         }[self.work_mode]
 
         tasks_str  = self.task_manager.format_tasks_for_agent(self._active_conversation_id)
@@ -2678,7 +2701,7 @@ class Agent:
         self.working_mem.clear(clean[:40])
         self.session_state.start_task(clean, self._active_conversation_id)
         self.change_set = None
-        if self.work_mode == "Build":
+        if self.full_capability:
             self.change_set = ChangeSet(Path(self.project_path).resolve())
             self.change_set.capture_before()
         checkpoint = None if self.work_mode == "Ask" else self.checkpoints.start(
@@ -2709,7 +2732,7 @@ class Agent:
             original_request = clean
             self._current_request = original_request
             coding_task = self._is_coding_task(clean)
-            coding_sprint = self.work_mode == "Build" and self._is_coding_sprint(clean)
+            coding_sprint = self.full_capability and self._is_coding_sprint(clean)
             mission_request = coding_task and self._is_mission_request(clean)
             # One contract is shared by the visible UI and this execution
             # loop.  It is deterministic and costs no model round-trip.
@@ -2749,7 +2772,7 @@ class Agent:
             # persistent goal and keep working until the evidence says
             # the mission is complete (or the time budget runs out).
             mission = (
-                self.work_mode == "Build"
+                self.full_capability
                 and coding_task
                 and mission_request
             )
@@ -2793,7 +2816,7 @@ class Agent:
                 # actually delivered nothing (not for a run with earlier work).
                 turn_wrote = False
 
-                if self.work_mode == "Build" and iteration == 1:
+                if self.full_capability and iteration == 1:
                     if coding_sprint:
                         think("I will implement the requested feature directly, then verify the saved artifact.")
                     else:
@@ -2982,7 +3005,7 @@ class Agent:
 
                 # Persist partial action payloads before asking for a continuation.
                 # This replaces a fragile giant answer with resumable append writes.
-                is_partial_artifact = self.work_mode == "Build" and self._needs_code_continuation(full_response)
+                is_partial_artifact = self.full_capability and self._needs_code_continuation(full_response)
                 if coding_task and is_partial_artifact:
                     # Tag-created tasks join the active mission goal.
                     self._executor.goal_id = getattr(self, "_mission_goal_id", "") or ""
@@ -3018,7 +3041,7 @@ class Agent:
                         continue
 
                 response_parts.append(self._artifact_status(full_response) if coding_task else full_response)
-                if self.work_mode == "Build" and iteration < iteration_limit and self._needs_code_continuation(full_response):
+                if self.full_capability and iteration < iteration_limit and self._needs_code_continuation(full_response):
                     consecutive_continuations += 1
                     if consecutive_continuations > MAX_CONSECUTIVE_CONTINUATIONS:
                         emit("Output continuation limit reached — finishing with what was generated.")
@@ -3033,7 +3056,7 @@ class Agent:
                 # and annotated code fences in the response — writes them to disk
                 # Tag-created tasks join the active mission goal.
                 self._executor.goal_id = getattr(self, "_mission_goal_id", "") or ""
-                exec_result = self._executor.execute(full_response) if self.work_mode == "Build" else None
+                exec_result = self._executor.execute(full_response) if self.full_capability else None
                 artifact_responses.append(full_response)
                 if exec_result and exec_result.any_action():
                     did_any_action = True
@@ -3123,7 +3146,7 @@ class Agent:
                 # building, then hand control back claiming progress. Push
                 # straight into implementation rather than ending the run.
                 if (
-                    self.work_mode == "Build"
+                    self.full_capability
                     and iteration < iteration_limit
                     and time.time() - run_started < RUN_BUDGET_SECONDS
                     and not turn_wrote

@@ -361,7 +361,12 @@ def build_agent(provider, project_path: Path, mode: str = "developer", settings=
         "max_tokens": int((settings or {}).get("response_max_tokens", 768) or 768),
         "elite_workflow": (settings or {}).get("elite_workflow", "Review"),
         "desktop_operator_enabled": bool((settings or {}).get("desktop_operator_enabled", True)),
-        "work_mode": {"Read-only": "Ask", "Balanced": "Plan", "Full project": "Build"}.get((settings or {}).get("autonomy_level"), (settings or {}).get("work_mode", "Build")),
+        "work_mode": (
+            (settings or {}).get("work_mode")
+            if (settings or {}).get("work_mode") in {"Ask", "Plan", "Build", "Review", "Uncensored"}
+            else {"Read-only": "Ask", "Balanced": "Plan", "Full project": "Build"}.get(
+                (settings or {}).get("autonomy_level"), "Build")
+        ),
         "coding_workflow": (settings or {}).get("coding_workflow", "Auto"),
         "vision_provider": (settings or {}).get("vision_provider", "None"),
         "vision_endpoint": (settings or {}).get("vision_endpoint", ""),
@@ -1357,9 +1362,22 @@ class SettingsDialog(QDialog):
         self.autonomy_level = QComboBox()
         self.autonomy_level.addItems(["Read-only", "Balanced", "Full project"])
         self.autonomy_level.setCurrentText(self.settings.get("autonomy_level", "Full project"))
-        autonomy_note = QLabel("Read-only starts Talven in Ask mode. Balanced starts in Plan mode. Full project starts in Build mode. You can still change the mode per message.")
+        autonomy_note = QLabel("A coarse permission preset. The Default work mode below is what the composer actually starts in; you can still change the mode per message.")
         autonomy_note.setObjectName("Muted"); autonomy_note.setWordWrap(True)
         tf.addRow("Default autonomy", self.autonomy_level); tf.addRow("", autonomy_note)
+
+        self.default_work_mode = QComboBox()
+        self.default_work_mode.addItems(["Ask", "Plan", "Build", "Review", "Uncensored"])
+        saved_work_mode = self.settings.get("work_mode", "")
+        if saved_work_mode not in {"Ask", "Plan", "Build", "Review", "Uncensored"}:
+            saved_work_mode = {"Read-only": "Ask", "Balanced": "Plan", "Full project": "Build"}.get(
+                self.settings.get("autonomy_level"), "Build")
+        self.default_work_mode.setCurrentText(saved_work_mode)
+        work_mode_note = QLabel(
+            "Mode the composer starts in. Uncensored combines Ask, Plan, Build and Review with direct "
+            "answers; it can write files and run commands only after you approve each full run.")
+        work_mode_note.setObjectName("Muted"); work_mode_note.setWordWrap(True)
+        tf.addRow("Default work mode", self.default_work_mode); tf.addRow("", work_mode_note)
 
         self.max_autonomous_phases = QSpinBox()
         self.max_autonomous_phases.setRange(1, 1000)
@@ -1506,6 +1524,7 @@ class SettingsDialog(QDialog):
             "chatbot_mode": self.chatbot_mode_setting.isChecked(),
             "desktop_operator_enabled": self.desktop_operator_enabled.isChecked(),
             "autonomy_level": self.autonomy_level.currentText(),
+            "work_mode": self.default_work_mode.currentText(),
             "max_autonomous_phases": self.max_autonomous_phases.value(),
             "max_bg_jobs": self.max_bg_jobs.value(),
             "run_budget_hours": self.run_budget_hours.value(),
@@ -3476,11 +3495,18 @@ class TalvenWindow(QMainWindow):
         toolbar.addWidget(self.mode_button)
 
         self.work_mode_selector = QComboBox()
-        self.work_mode_selector.addItems(["Ask", "Plan", "Build", "Review"])
-        default_work_mode = {"Read-only": "Ask", "Balanced": "Plan", "Full project": "Build"}.get(self.settings.get("autonomy_level"), self.settings.get("work_mode", "Build"))
+        self.work_mode_selector.addItems(["Ask", "Plan", "Build", "Review", "Uncensored"])
+        default_work_mode = self.settings.get("work_mode", "")
+        if default_work_mode not in {"Ask", "Plan", "Build", "Review", "Uncensored"}:
+            default_work_mode = {"Read-only": "Ask", "Balanced": "Plan", "Full project": "Build"}.get(
+                self.settings.get("autonomy_level"), "Build")
         self.work_mode_selector.setCurrentText(default_work_mode)
-        self.work_mode_selector.setToolTip("Ask explains, Plan researches without edits, Build works autonomously, Review inspects changes.")
-        self.work_mode_selector.setMaximumWidth(110)
+        self.work_mode_selector.setToolTip(
+            "Ask explains, Plan researches without edits, Build works autonomously, "
+            "Review inspects changes, Uncensored combines all four capabilities with "
+            "direct answers (still requires approval to write or run commands)."
+        )
+        self.work_mode_selector.setMaximumWidth(130)
         toolbar.addWidget(self.work_mode_selector)
 
         self.coding_workflow_selector = QComboBox()
@@ -7067,12 +7093,12 @@ class TalvenWindow(QMainWindow):
             self.agent.clear_attachments()
         self._refresh_attachment_label()
 
-    def _approve_run_control(self, request: str) -> bool:
-        """Show the editable contract for a Build run and save it on its agent."""
+    def _approve_run_control(self, request: str, work_mode: str = "Build") -> bool:
+        """Show the editable contract for a full-capability run and save it."""
         try:
             from src.core.run_control import draft_run_control
             control = draft_run_control(
-                request, "Build", self.coding_workflow_selector.currentText(),
+                request, work_mode, self.coding_workflow_selector.currentText(),
                 {"max_minutes": self.settings.get("task_max_minutes", 30),
                  "max_tool_calls": self.settings.get("task_max_tool_calls", 12),
                  "max_files": self.settings.get("task_max_files", 20)},
@@ -7167,7 +7193,8 @@ class TalvenWindow(QMainWindow):
         self.agent.coding_workflow = self.coding_workflow_selector.currentText()
         self.agent.vision_provider = self.settings.get("vision_provider", "None")
         self.agent.vision_endpoint = self.settings.get("vision_endpoint", "")
-        if self.work_mode_selector.currentText() == "Build" and not self._approve_run_control(text):
+        active_mode = self.work_mode_selector.currentText()
+        if active_mode in {"Build", "Uncensored"} and not self._approve_run_control(text, active_mode):
             return
         profile_id = self.model_profile_selector.currentData() or "balanced"
         try:
@@ -7188,7 +7215,7 @@ class TalvenWindow(QMainWindow):
         # The workbench modes are project workflows.  Do not leave Build/Plan/
         # Review in the old conversational-only route just because the legacy
         # Dev toggle was previously set to Chatbot.
-        if self.agent.work_mode in {"Plan", "Build", "Review"}:
+        if self.agent.work_mode in {"Plan", "Build", "Review", "Uncensored"}:
             self.agent.mode = "developer"
         self.settings["work_mode"] = self.agent.work_mode
         self.settings["coding_workflow"] = self.agent.coding_workflow
@@ -7253,7 +7280,7 @@ class TalvenWindow(QMainWindow):
             ""
         )
 
-        if self.work_mode_selector.currentText() == "Build":
+        if self.work_mode_selector.currentText() in {"Build", "Uncensored"}:
             self.current_run_card = TaskRunCard(display_text)
             self.chat_layout.insertWidget(self.chat_layout.count() - 1, self.current_run_card)
 
@@ -7595,37 +7622,38 @@ class TalvenWindow(QMainWindow):
                 except Exception:
                     pass
             queued_mode = str(result.get("pending_mode_switch") or "").strip()
-            if queued_mode and queued_mode != "Build":
+            from src.core.interaction import requires_approval
+            if queued_mode and not requires_approval(queued_mode):
                 if is_active and hasattr(self, "work_mode_selector"):
                     self.work_mode_selector.setCurrentText(queued_mode)
                     if run_agent is not None:
                         run_agent.work_mode = queued_mode
-            elif queued_mode == "Build":
+            elif queued_mode and requires_approval(queued_mode):
                 if is_active:
                     try:
                         from PyQt6.QtWidgets import QMessageBox
 
                         choice = QMessageBox.question(
-                            self, "Switch to Build mode?",
-                            "The agent asked to switch to Build mode, which can "
+                            self, f"Switch to {queued_mode} mode?",
+                            f"The agent asked to switch to {queued_mode} mode, which can "
                             "write files and run commands. Allow this switch?",
                             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                             QMessageBox.StandardButton.No,
                         )
                         if choice == QMessageBox.StandardButton.Yes:
-                            self.work_mode_selector.setCurrentText("Build")
+                            self.work_mode_selector.setCurrentText(queued_mode)
                             if run_agent is not None:
-                                run_agent.work_mode = "Build"
-                            self.settings["work_mode"] = "Build"
+                                run_agent.work_mode = queued_mode
+                            self.settings["work_mode"] = queued_mode
                             write_json(SETTINGS_FILE, self.settings)
-                            self.log_activity("Work mode changed to Build (approved)")
+                            self.log_activity(f"Work mode changed to {queued_mode} (approved)")
                         else:
-                            self.log_activity("Build mode switch declined by user")
+                            self.log_activity(f"{queued_mode} mode switch declined by user")
                     except Exception as exc:
                         self.log_activity(f"Mode-switch prompt failed: {exc}")
                 else:
                     self.show_toast(
-                        "A background chat requested Build mode — open it to approve.")
+                        f"A background chat requested {queued_mode} mode — open it to approve.")
                 if run_agent is not None:
                     run_agent._pending_mode_switch = ""
 

@@ -454,3 +454,66 @@ def test_ai_worker_streams_tokens_in_build_mode():
     worker.token.connect(tokens.append)
     worker.run()
     assert "".join(tokens) == "hello world"
+
+# ── Uncensored work mode ──────────────────────────────────────────────────
+
+def test_uncensored_is_a_real_fifth_mode_with_approval():
+    from src.core.interaction import (
+        VALID_WORK_MODES, normalize_mode, can_modify, requires_approval,
+    )
+    assert "Uncensored" in VALID_WORK_MODES
+    assert normalize_mode("uncensored") == "Uncensored"
+    assert can_modify("Uncensored") is True
+    assert can_modify("Ask") is False
+    assert requires_approval("Uncensored") is True
+    assert requires_approval("Plan") is False
+
+
+def test_mode_switch_tool_offers_uncensored_and_requires_approval():
+    from src.tools.request_mode_switch_tool import RequestModeSwitchTool
+
+    tool = RequestModeSwitchTool()
+    assert tool.validate({"mode": "Uncensored"}) is True
+    result = tool.execute(None, {"mode": "uncensored"})
+    assert result["success"] is True
+    assert result["mode"] == "Uncensored"
+    assert result["requires_approval"] is True
+    assert "Uncensored" in tool.execute(None, {"mode": "bogus"})["available_modes"]
+
+
+def test_uncensored_agent_can_write_files(tmp_path):
+    from unittest.mock import Mock
+    from src.core.agent import Agent
+
+    agent = Agent(Mock(), "talven", str(tmp_path), work_mode="Uncensored")
+    assert agent.work_mode == "Uncensored"
+    assert agent.full_capability is True
+    result = agent.execute_tool("write_file", {"path": "u.py", "content": "print(1)\n"})
+    assert result["success"] is True
+    assert (tmp_path / "u.py").exists()
+
+
+def test_uncensored_prompt_is_defined_and_direct(tmp_path):
+    from unittest.mock import Mock
+    from src.core.agent import Agent
+
+    agent = Agent(Mock(), "talven", str(tmp_path), work_mode="Uncensored")
+    messages = agent._build_messages("Summarise this topic briefly", {})
+    system = messages[0]["content"]
+    assert "UNCENSORED" in system
+    assert "blanket refusals" in system
+
+
+def test_uncensored_run_control_and_os_treat_it_as_full_capability():
+    from src.core.run_control import draft_run_control
+    from src.core.operating_system import OperatingSystem
+
+    control = draft_run_control("fix the parser", "Uncensored")
+    assert control["work_mode"] == "Uncensored"
+    assert any("implementation" in step.lower() for step in control["steps"])
+    assert any("output file exists" in item for item in control["definition_of_done"])
+
+    os_ = OperatingSystem()
+    assert os_.preflight("write_file", {"path": "x", "content": "y"}, "Uncensored") is None
+    assert os_.classify("fix the parser", "Uncensored") == "BUILD"
+    assert os_.classify("explain the parser", "Uncensored") == "CONVERSE"
