@@ -76,6 +76,8 @@ class ModelSummary:
     license: str = ""
     model_card_excerpt: str = ""
     url: str = ""
+    context_length: Optional[int] = None
+    context_source: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -91,6 +93,54 @@ class ModelSummary:
             "license": self.license,
             "model_card_excerpt": self.model_card_excerpt[:1200],
             "url": self.url or f"{HF_SITE}/{self.id}",
+            "context_length": self.context_length,
+            "context_source": self.context_source,
+            "metadata": self.metadata_provenance(),
+        }
+
+    def metadata_provenance(self) -> Dict[str, Any]:
+        """Split what the registry *reports* from what the publisher *claims*.
+
+        File names, sizes, digests, download counts and timestamps come from the
+        registry response.  An "uncensored" label, a licence copied from a model
+        card, or a context length taken from free text are publisher claims, not
+        independent verification.  In particular, no metadata can prove a model
+        never refuses; only a local behavioural test can.
+        """
+        verified_files = [
+            {"path": item.path, "size": item.size, "sha256": item.sha256}
+            for item in self.files
+            if item.is_gguf and item.size is not None
+        ]
+        has_digest = any(item.get("sha256") for item in verified_files)
+        return {
+            "registry_reported": {
+                "id": self.id,
+                "publisher": self.publisher,
+                "downloads": self.downloads,
+                "likes": self.likes,
+                "updated": self.updated,
+                "gated": self.gated,
+                "files": verified_files,
+                "has_checksum": has_digest,
+            },
+            "publisher_claimed": {
+                "uncensored_label": self.uncensored_label,
+                "uncensored_evidence": self.uncensored_evidence,
+                "license": self.license,
+                "context_length": self.context_length if self.context_source != "registry config" else None,
+                "description": self.model_card_excerpt[:600],
+            },
+            "inferred": {
+                "parameters": _params_from_id(self.id),
+                "context_length": self.context_length if self.context_source == "registry config" else None,
+            },
+            "refusal_behaviour_verified": False,
+            "note": (
+                "Registry-reported facts are not independently guaranteed. A publisher's "
+                "'uncensored' label is not proof that the model never refuses; only a "
+                "local behavioural test can show that."
+            ),
         }
 
 
@@ -121,6 +171,34 @@ def _uncensored_label(tags: Iterable[str], card_text: str) -> tuple[str, List[st
             return "Less-restrictive fine-tune", evidence[:5]
         return "Publisher-described as uncensored", evidence[:5]
     return "Unverified claim", evidence[:5]
+
+
+_CONTEXT_KEYS = (
+    "max_position_embeddings", "max_sequence_length", "context_length",
+    "n_ctx", "seq_length", "n_ctx_train",
+)
+
+
+def _context_length(payload: Dict[str, Any], card: Dict[str, Any]) -> tuple[Optional[int], str]:
+    """Best-effort context window with the source that stated it."""
+    config = payload.get("config")
+    sources = []
+    if isinstance(config, dict):
+        sources.append((config, "registry config"))
+    sources.append((card, "model card"))
+    for source, label in sources:
+        for key in _CONTEXT_KEYS:
+            try:
+                value = int(source.get(key))
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value, label
+    text = " ".join(str(card.get(key, "")) for key in ("description", "summary"))
+    match = re.search(r"(?i)(\d{3,6})\s*(?:token|context)", text)
+    if match:
+        return int(match.group(1)), "model card text"
+    return None, ""
 
 
 def _license_from_card(card: Dict[str, Any], tags: Iterable[str]) -> str:
@@ -170,6 +248,7 @@ def normalize_model(payload: Dict[str, Any], *, with_files: bool = False) -> Mod
             item.shard_total = int(shard_match.group(2))
     label, evidence = _uncensored_label(tags, card_text)
     license_text = _license_from_card(payload, tags)
+    context_length, context_source = _context_length(payload, card)
     return ModelSummary(
         id=model_id,
         title=model_id.split("/")[-1],
@@ -188,6 +267,8 @@ def normalize_model(payload: Dict[str, Any], *, with_files: bool = False) -> Mod
         files=files if with_files else gguf_files,
         license=license_text,
         model_card_excerpt=_card_excerpt(payload),
+        context_length=context_length,
+        context_source=context_source,
         url=f"{HF_SITE}/{model_id}",
     )
 
@@ -245,6 +326,8 @@ class ModelCatalog:
         sort: str = "downloads",
         gguf_only: bool = True,
         uncensored_only: bool = False,
+        category: str = "all",
+        verified_only: bool = False,
         pipeline_tag: str = "",
         license_filter: str = "",
         min_params: Optional[float] = None,
@@ -252,6 +335,13 @@ class ModelCatalog:
     ) -> Dict[str, Any]:
         page = max(1, int(page or 1))
         limit = min(max(int(limit or 20), 1), 50)
+        category = str(category or "all").strip().casefold()
+        if category not in {"all", "uncensored", "verified"}:
+            category = "all"
+        if category == "uncensored":
+            uncensored_only = True
+        if category == "verified":
+            verified_only = True
         params: Dict[str, Any] = {
             "limit": limit,
             "sort": sort if sort in {"downloads", "likes", "lastModified", "createdAt"} else "downloads",
@@ -276,6 +366,7 @@ class ModelCatalog:
         raw = self._get("/models", params)
         if not isinstance(raw, list):
             raise CatalogError("malformed_response", "The registry did not return a model list.")
+        hardware = None
         items: List[ModelSummary] = []
         for payload in raw:
             if not isinstance(payload, dict):
@@ -286,6 +377,10 @@ class ModelCatalog:
                 continue
             if uncensored_only and not item.uncensored_label:
                 continue
+            if verified_only:
+                gguf_files = [entry for entry in item.files if entry.is_gguf]
+                if not gguf_files or not all(entry.sha256 and entry.size for entry in gguf_files):
+                    continue
             if license_filter and license_filter.casefold() not in item.license.casefold():
                 continue
             params_count = _params_from_id(item.id)
@@ -295,6 +390,21 @@ class ModelCatalog:
                 continue
             item_dict = item.to_dict()
             item_dict["parameters"] = params_count
+            if hardware is None:
+                try:
+                    from src.core.hardware import detect_hardware
+                    hardware = detect_hardware()
+                except Exception:
+                    hardware = {}
+            try:
+                from src.core.model_fit import estimate_fit
+                item_dict["fit"] = estimate_fit(
+                    [vars(file) | {"quant": file.quant} for file in item.files],
+                    context_size=item.context_length,
+                    hardware=hardware,
+                )
+            except Exception as exc:
+                item_dict["fit"] = {"verdict": "unknown", "note": f"Fit estimate unavailable: {exc}"}
             items.append(item_dict)
         return {
             "success": True,
@@ -303,10 +413,17 @@ class ModelCatalog:
             "limit": limit,
             "count": len(items),
             "has_more": len(raw) >= limit,
+            "category": category,
+            "categories": [
+                {"id": "all", "label": "All GGUF repositories"},
+                {"id": "uncensored", "label": "Uncensored / less-restrictive (publisher label)"},
+                {"id": "verified", "label": "Checksummed files only"},
+            ],
             "results": items,
             "source": "Hugging Face Hub API",
-            "verified_metadata": "Search results and file names/sizes come from the registry. "
+            "verified_metadata": "File names, sizes and digests come from the registry. "
                                  "Parameters are inferred from the repository name when the card does not state them.",
+            "metadata_note": "An 'uncensored' label is a publisher claim, not proof that a model never refuses.",
         }
 
     def details(self, model_id: str, *, token: str = "") -> Dict[str, Any]:
@@ -346,6 +463,15 @@ class ModelCatalog:
         total_bytes = sum(file.size or 0 for file in item.files if file.is_gguf)
         data["gguf_total_bytes"] = total_bytes
         data["gguf_total_mib"] = round(total_bytes / (1024 * 1024), 1) if total_bytes else None
+        try:
+            from src.core.model_fit import estimate_fit
+            data["fit"] = estimate_fit(
+                [vars(file) | {"quant": file.quant} for file in item.files if file.is_gguf],
+                context_size=item.context_length,
+            )
+        except Exception as exc:
+            data["fit"] = {"verdict": "unknown", "note": f"Fit estimate unavailable: {exc}"}
+        data["metadata"] = item.metadata_provenance()
         return {"success": True, "model": data, "source": "Hugging Face Hub API"}
 
 

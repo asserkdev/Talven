@@ -495,12 +495,14 @@ class ModelLibraryWorker(QThread):
     failed = pyqtSignal(str)
 
     def __init__(self, query: str, *, gguf_only: bool = True,
-                 uncensored_only: bool = False, page: int = 1) -> None:
+                 uncensored_only: bool = False, page: int = 1,
+                 category: str = "all") -> None:
         super().__init__()
         self.query = query
         self.gguf_only = gguf_only
         self.uncensored_only = uncensored_only
         self.page = page
+        self.category = category
 
     def run(self) -> None:
         try:
@@ -511,6 +513,7 @@ class ModelLibraryWorker(QThread):
                 page=self.page,
                 gguf_only=self.gguf_only,
                 uncensored_only=self.uncensored_only,
+                category=self.category,
             )
             self.results.emit(payload)
         except Exception as exc:
@@ -546,6 +549,39 @@ class ModelDownloadWorker(QThread):
             self.completed.emit(result)
         except Exception as exc:
             self.completed.emit({"success": False, "error": str(exc)})
+
+
+class ModelInstallWorker(QThread):
+    """Run the full Download & Use pipeline off the UI thread."""
+
+    progress = pyqtSignal(object)
+    completed = pyqtSignal(object)
+
+    def __init__(self, model_id: str, *, role: str = "coding", token: str = "") -> None:
+        super().__init__()
+        self.model_id = model_id
+        self.role = role
+        self.token = token
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def run(self) -> None:
+        try:
+            from src.core.model_install import install_and_use
+
+            result = install_and_use(
+                self.model_id,
+                role=self.role,
+                token=self.token,
+                progress=self.progress.emit,
+                cancel=self._cancel,
+                ready_timeout=20.0,
+            )
+            self.completed.emit(result)
+        except Exception as exc:
+            self.completed.emit({"success": False, "stage": "internal", "error": str(exc)})
 
 
 class EvaluationWorker(QThread):
@@ -5864,10 +5900,15 @@ class TalvenWindow(QMainWindow):
             "Search Hugging Face GGUF models, e.g. qwen2.5-coder 7b")
         self.model_library_query.returnPressed.connect(self.search_model_library)
         search_row.addWidget(self.model_library_query, 1)
-        self.model_library_uncensored = QCheckBox("Less-restrictive only")
-        self.model_library_uncensored.setToolTip(
-            "Filter to repositories the publisher labels uncensored, abliterated, or unfiltered.")
-        search_row.addWidget(self.model_library_uncensored)
+        self.model_library_category = QComboBox()
+        self.model_library_category.addItem("All GGUF", "all")
+        self.model_library_category.addItem("Uncensored", "uncensored")
+        self.model_library_category.addItem("Checksummed only", "verified")
+        self.model_library_category.setToolTip(
+            "Dedicated catalogue categories. 'Uncensored' filters to repositories the "
+            "publisher labels uncensored, abliterated, or unfiltered; that label is not "
+            "proof that the model never refuses.")
+        search_row.addWidget(self.model_library_category)
         self.model_library_search_button = QPushButton("Search")
         self.model_library_search_button.clicked.connect(self.search_model_library)
         search_row.addWidget(self.model_library_search_button)
@@ -5939,10 +5980,8 @@ class TalvenWindow(QMainWindow):
         self._clear_model_library_results()
         self.model_library_status.setText("Searching the model registry…")
         self.model_library_search_button.setEnabled(False)
-        worker = ModelLibraryWorker(
-            query,
-            uncensored_only=bool(self.model_library_uncensored.isChecked()),
-        )
+        category = self.model_library_category.currentData() or "all"
+        worker = ModelLibraryWorker(query, category=category)
         self._model_library_worker = worker
         worker.results.connect(self._show_model_library_results)
         worker.failed.connect(self._model_library_failed)
@@ -5979,12 +6018,32 @@ class TalvenWindow(QMainWindow):
             size_mib = files[0].get("size_mib") if files else None
             size_text = f"{size_mib / 1024:.1f} GiB" if size_mib else "size unknown"
             label = str(item.get("uncensored_label") or "")
-            meta = (f"{quant or 'GGUF'} • {size_text} • "
-                    f"{int(item.get('downloads', 0)):,} downloads • "
-                    f"updated {str(item.get('updated', ''))[:10] or 'unknown'}")
+            fit = item.get("fit") if isinstance(item.get("fit"), dict) else {}
+            meta_block = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+            registry = meta_block.get("registry_reported", {}) if isinstance(meta_block, dict) else {}
+            line_one = " • ".join(part for part in (
+                f"publisher {item.get('publisher') or 'unknown'}",
+                f"licence {item.get('license') or 'unknown'}",
+                f"{quant or 'GGUF'}",
+                size_text,
+            ) if part)
+            context = item.get("context_length")
+            context_text = (f"context {int(context):,} ({item.get('context_source') or 'source unknown'})"
+                            if context else "context unknown")
+            ram = fit.get("estimated_ram_mib")
+            fit_bits = [
+                str(fit.get("verdict") or "unknown").replace("_", " "),
+                (f"~{int(ram):,} MiB RAM" if ram else "RAM unknown"),
+                ("checksum available" if registry.get("has_checksum") else "no checksum"),
+            ]
+            line_two = " • ".join(fit_bits) + f" • {context_text}"
+            line_three = (f"{int(item.get('downloads', 0)):,} downloads • "
+                          f"updated {str(item.get('updated', ''))[:10] or 'unknown'}")
             if label:
-                meta += f" • {label}"
-            details = QLabel(meta); details.setObjectName("Muted"); details.setWordWrap(True)
+                line_three += (f"\nUncensored claim: {label} — publisher claim, "
+                               "not proof of refusal behaviour.")
+            details = QLabel(f"{line_one}\n{line_two}\n{line_three}")
+            details.setObjectName("Muted"); details.setWordWrap(True)
             text_layout.addWidget(details)
             row.addLayout(text_layout, 1)
 
@@ -5994,12 +6053,16 @@ class TalvenWindow(QMainWindow):
             if installed:
                 state = QLabel("DOWNLOADED"); state.setObjectName("SmallLabel")
                 row.addWidget(state, 0, Qt.AlignmentFlag.AlignTop)
-                assign = QPushButton("Use for coding")
+                assign = QPushButton("Start & Use")
+                assign.setToolTip("Assign the downloaded file to the coding role and start it.")
                 assign.clicked.connect(
                     lambda checked=False, mid=str(item.get("id", "")): self.assign_downloaded_model(mid))
                 row.addWidget(assign, 0, Qt.AlignmentFlag.AlignBottom)
             else:
-                download = QPushButton("Download")
+                download = QPushButton("Download & Use")
+                download.setToolTip(
+                    "Inspect, download with resume and checksum verification, validate the "
+                    "GGUF, register it, start the runtime, and verify readiness.")
                 download.clicked.connect(
                     lambda checked=False, mid=str(item.get("id", "")),
                     lbl=str(item.get("title", "")): self.download_catalog_model(mid, lbl))
@@ -6012,13 +6075,13 @@ class TalvenWindow(QMainWindow):
             self.show_toast("Another model download is already running.")
             return
         dialog = QProgressDialog(
-            f"Preparing {label or model_id}…", "Cancel", 0, 100, self)
-        dialog.setWindowTitle("Download model")
-        dialog.setMinimumWidth(460)
+            f"Inspecting {label or model_id}…", "Cancel", 0, 100, self)
+        dialog.setWindowTitle("Download & Use")
+        dialog.setMinimumWidth(480)
         dialog.setAutoClose(False)
         dialog.setAutoReset(False)
         dialog.setValue(0)
-        worker = ModelDownloadWorker(model_id)
+        worker = ModelInstallWorker(model_id, role="coding")
         self._model_download_worker = worker
         self._model_download_dialog = dialog
         dialog.canceled.connect(worker.cancel)
@@ -6050,23 +6113,38 @@ class TalvenWindow(QMainWindow):
         except RuntimeError:
             pass
         if not isinstance(result, dict) or not result.get("success"):
+            stage = str((result or {}).get("stage") or "download")
             error = (result or {}).get("error", "Unknown download error.")
-            self.model_library_status.setText(f"Download failed: {error}")
-            self.show_toast(f"Model download failed: {error}", kind="error")
+            self.model_library_status.setText(
+                f"Download & Use failed during {stage}: {error}")
+            self.show_toast(f"Model install failed ({stage}): {error}", kind="error")
             return
-        total = int(result.get("total_bytes") or 0)
+        total = int(((result.get("downloaded") or {}).get("total_bytes")) or 0)
+        fit = result.get("fit") if isinstance(result.get("fit"), dict) else {}
+        ram = fit.get("estimated_ram_mib")
+        readiness = result.get("readiness") if isinstance(result.get("readiness"), dict) else {}
+        state = readiness.get("state", "loading")
+        ready_text = ("ready" if state == "ready" else "still loading — check Models for readiness")
         self.model_library_status.setText(
-            f"Downloaded {result.get('model_id')} ({total / (1024 ** 3):.1f} GiB) to "
-            f"{result.get('model_dir')}. Use “Use for coding” to assign it."
+            f"{result.get('summary') or result.get('model_id')} installed for the "
+            f"{result.get('role', 'coding')} role. "
+            f"{total / (1024 ** 3):.1f} GiB downloaded; ~{int(ram):,} MiB RAM estimated; "
+            f"runtime {ready_text}."
         )
-        self.show_toast("Model downloaded.", kind="success")
+        self.show_toast(
+            "Model installed and ready." if state == "ready" else "Model installed; the runtime is still loading.",
+            kind="success")
         self.refresh_models()
         self.search_model_library()
 
     def assign_downloaded_model(self, model_id):
-        """Assign a downloaded GGUF to the coding role and start it."""
+        """Assign a downloaded GGUF to the coding role and start it safely."""
         try:
+            import copy
+
             from src.core.model_download import model_directory
+            from src.core.model_install import validate_gguf_file
+            from src.core.model_fit import estimate_fit
             from src.core.talven_engine import TalvenEngineClient
 
             directory = model_directory(model_id)
@@ -6076,20 +6154,30 @@ class TalvenWindow(QMainWindow):
             # Sharded models must be opened through their first shard.
             main_file = next(
                 (path for path in files if "-00001-of-" in path.name), files[0])
+            validation = validate_gguf_file(main_file)
+            if not validation.get("ok"):
+                raise RuntimeError(validation.get("error", "The file is not a valid GGUF model."))
             client = TalvenEngineClient()
-            state = client.status().get("state", {})
-            models = [dict(item) for item in state.get("models", [])]
+            status = client.status()
+            if not status.get("ok"):
+                raise RuntimeError(status.get("error", "The Talven engine is unavailable."))
+            previous = copy.deepcopy(status.get("state", {}).get("models", []))
+            models = copy.deepcopy(previous)
             coding = next((item for item in models if item.get("id") == "coding"), None)
             if coding is None:
                 raise RuntimeError("The Talven engine has no coding role to assign.")
             if coding.get("pid") and coding.get("state") == "ready":
                 raise RuntimeError(
                     "Stop the running coding model first, then assign the new file.")
+            fit = estimate_fit(
+                [{"path": str(path), "size": path.stat().st_size} for path in files])
             coding.update({
                 "label": str(model_id).split("/")[-1],
                 "model_ref": str(main_file),
                 "state": "stopped",
                 "pid": None,
+                "estimated_ram_mib": int(fit.get("estimated_ram_mib") or 0),
+                "context_size": int(coding.get("context_size") or 4096),
                 "detail": f"Downloaded by Talven to {directory}",
             })
             saved = client.replace_models(models)
@@ -6097,6 +6185,10 @@ class TalvenWindow(QMainWindow):
                 raise RuntimeError(saved.get("error", "The engine did not save the assignment."))
             started = client.start_model("coding")
             if not started.get("ok"):
+                try:
+                    client.replace_models(previous)
+                except Exception:
+                    pass
                 raise RuntimeError(started.get("error", "The engine refused to start the model."))
             self.show_toast("Coding model assigned and starting.", kind="success")
             self.refresh_models()

@@ -48,3 +48,35 @@ def test_settings_exposes_and_persists_uncensored(app, tmp_path):
         assert dialog.default_work_mode.currentText() == "Uncensored"
     finally:
         dialog.close()
+
+
+def test_model_library_exposes_dedicated_categories(app, monkeypatch, tmp_path):
+    win = _window(app, monkeypatch, tmp_path)
+    try:
+        win.refresh_models()
+        combo = win.model_library_category
+        ids = [combo.itemData(i) for i in range(combo.count())]
+        assert ids == ["all", "uncensored", "verified"]
+        assert "not proof" in combo.toolTip()
+    finally:
+        win.close()
+
+
+def test_install_worker_runs_the_full_pipeline(app, monkeypatch):
+    import src.core.model_install as install
+    from src.gui.main import ModelInstallWorker
+
+    seen = {}
+
+    def fake_install(model_id, *, role="coding", token="", progress=None,
+                     cancel=None, ready_timeout=20.0):
+        seen.update({"model_id": model_id, "role": role})
+        return {"success": True, "stage": "ready", "ready": True}
+
+    monkeypatch.setattr(install, "install_and_use", fake_install)
+    worker = ModelInstallWorker("pub/repo-GGUF")
+    results = []
+    worker.completed.connect(results.append)
+    worker.run()
+    assert seen == {"model_id": "pub/repo-GGUF", "role": "coding"}
+    assert results and results[0]["success"] is True
