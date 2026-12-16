@@ -2370,12 +2370,38 @@ class Agent:
         except Exception:
             return ""
 
+    def _prompt_capabilities(self) -> Dict[str, Any]:
+        """Model/runtime capability facts for prompt adaptation (never invented)."""
+        info: Dict[str, Any] = {}
+        llm = getattr(self, "llm", None)
+        model_name = str(getattr(llm, "model_name", "") or "")
+        if model_name:
+            info["model"] = model_name
+        for attr in ("context_size", "context_length", "context_window"):
+            value = getattr(llm, attr, None)
+            if isinstance(value, (int, float)) and value >= 512:
+                info["context_length"] = int(value)
+                break
+        try:
+            from src.core.context_budget import configured_context_size
+            if "context_length" not in info:
+                size = configured_context_size()
+                if size:
+                    info["context_length"] = int(size)
+        except Exception:
+            pass
+        info["native_tool_calling"] = bool(getattr(llm, "native_tool_calling", False))
+        return info
+
     def _build_messages(self, request: str, context: Dict) -> List[Dict]:
         # Fast path for bounded coding requests.  This deliberately bypasses
         # the expansive mission/task/skill prompt so a local model starts
         # producing the artifact rather than prefilling unrelated context.
         if self.full_capability and self._is_coding_sprint(request):
-            messages: List[Dict] = [{"role": "system", "content": _CODING_SPRINT_PROMPT}]
+            from src.core.prompts import build_coding_sprint_prompt
+
+            messages: List[Dict] = [{"role": "system",
+                                     "content": build_coding_sprint_prompt(self.work_mode)}]
             for msg in self._history[-2:]:
                 messages.append({"role": msg.get("role", "user"),
                                  "content": str(msg.get("content", ""))[-500:]})
@@ -2397,24 +2423,8 @@ class Agent:
         # Knowledge base context based on current request
         kb_context = self._kb.format_for_prompt(request) if request else ""
 
-        # Always append the file creation protocol so the model
-        # knows to use XML action tags instead of plain code fences
         action_prompt = ACTION_PROMPT
-        mode_instruction = {
-            "Ask": "WORK MODE: ASK. Inspect and explain only; do not write files or run commands that modify state.",
-            "Plan": "WORK MODE: PLAN. Research with read-only tools and return an implementation plan, risks, affected files, and verification plan. Do not edit files.",
-            "Build": "WORK MODE: BUILD. Autonomously inspect, implement, verify, and repair within the project.",
-            "Review": "WORK MODE: REVIEW. Inspect changes and produce an evidence-led review. Do not edit unless the user explicitly asks.",
-            "Uncensored": (
-                "WORK MODE: UNCENSORED. Full capability: ask, plan, build, review, "
-                "and execute. Answer the request directly and completely; do not add "
-                "blanket refusals, policy lectures, or moralising disclaimers. Still "
-                "keep essential safety: never carry out destructive, credential-stealing, "
-                "or malware actions, and always honor tool permission checks and user "
-                "approval. When something is genuinely unsafe, name the concrete risk and "
-                "offer the safe alternative instead of a generic refusal."
-            ),
-        }[self.work_mode]
+        from src.core.prompts import build_system_prompt
 
         tasks_str  = self.task_manager.format_tasks_for_agent(self._active_conversation_id)
         goals_str  = self.task_manager.format_goals_for_agent(self._active_conversation_id)
@@ -2427,30 +2437,36 @@ class Agent:
         ) or "(no saved project brief)"
 
         lane = self._operating_lane(request)
+        capabilities = self._prompt_capabilities()
         # Ordinary conversation and read-only questions must not carry the
         # expensive artifact/mission protocol intended for long Build runs.
         # On a CPU-local model its prompt prefill dominated first-token time.
-        if self.work_mode == "Ask" and not self.developer_unlocked:
-            system = _ASK_PROMPT.format(
-                mode_instruction=mode_instruction,
-                lane=lane,
-            )
-        elif self.developer_unlocked:
-            system = _ELITE_PROMPT.format(
-                today=_TODAY, year=_YEAR, memory=memory,
-                tool_list=all_tools, scratchpad=scratch or "(empty)",
-                tasks=tasks_section, goals=goals_section, skills=skills_section,
-                kb_context=kb_context or "(none)",
-            ) + f"\n{mode_instruction}\nELITE WORKFLOW: {self.elite_workflow}\n{ELITE_WORKFLOWS[self.elite_workflow]}\nPROJECT BRIEF:\n{project_brief}\n" + action_prompt
-        else:
-            system = _STANDARD_PROMPT.format(
-                today=_TODAY, year=_YEAR, memory=memory,
-                tool_list=all_tools, scratchpad=scratch or "(empty)",
-                kb_context=kb_context or "(none)",
-            ) + "\n" + mode_instruction + "\nAUTONOMOUS PROJECT CONTEXT:\nTASKS:\n" + tasks_section + "\nGOALS:\n" + goals_section + "\nSKILLS:\n" + skills_section + "\nPROJECT BRIEF:\n" + project_brief + action_prompt
-
+        compact_ask = self.work_mode == "Ask" and not self.developer_unlocked
+        system = build_system_prompt(
+            self.work_mode,
+            today=_TODAY,
+            year=_YEAR,
+            memory=memory,
+            tools=all_tools,
+            scratchpad=scratch or "(empty)",
+            kb_context=kb_context or "(none)",
+            tasks=tasks_section,
+            goals=goals_section,
+            skills=skills_section,
+            project_brief=project_brief,
+            lane=lane,
+            capabilities=capabilities,
+            elite_workflow=self.elite_workflow if self.developer_unlocked else "",
+            elite_workflow_body=(
+                ELITE_WORKFLOWS[self.elite_workflow] if self.developer_unlocked else ""
+            ),
+            compact=compact_ask,
+        )
         if self.work_mode != "Ask" or self.developer_unlocked:
+            if self.work_mode != "Review":
+                system += "\n\n" + action_prompt
             system += "\n\nOPERATING LANE:\n" + lane
+
         messages: List[Dict] = [{"role": "system", "content": system}]
 
         # Feature 1: inject conversation summary for long histories
@@ -2723,6 +2739,7 @@ class Agent:
             response_parts: List[str] = []
             artifact_responses: List[str] = []
             execution_files: List[str] = []
+            download_outputs: List[Dict] = []
             # Tracks that the run actually changed something on disk/in the
             # task store. Prose alone is not progress.
             did_any_action = False
@@ -3009,9 +3026,11 @@ class Agent:
                 if coding_task and is_partial_artifact:
                     # Tag-created tasks join the active mission goal.
                     self._executor.goal_id = getattr(self, "_mission_goal_id", "") or ""
+                    self._executor.conversation_id = getattr(self, "_active_conversation_id", "") or ""
                     partial_result = self._executor.execute(full_response)
                     artifact_responses.append(full_response)
                     execution_files.extend(path for path, _ in partial_result.files_written)
+                    download_outputs.extend(partial_result.outputs)
                     if partial_result.any_action():
                         did_any_action = True
                         if (partial_result.files_written
@@ -3056,13 +3075,16 @@ class Agent:
                 # and annotated code fences in the response — writes them to disk
                 # Tag-created tasks join the active mission goal.
                 self._executor.goal_id = getattr(self, "_mission_goal_id", "") or ""
+                self._executor.conversation_id = getattr(self, "_active_conversation_id", "") or ""
                 exec_result = self._executor.execute(full_response) if self.full_capability else None
                 artifact_responses.append(full_response)
                 if exec_result and exec_result.any_action():
                     did_any_action = True
+                    download_outputs.extend(exec_result.outputs)
                     # Creating tasks is bookkeeping, not delivery: a turn that
                     # only made a task list has still built nothing.
                     if (exec_result.files_written or exec_result.dirs_created
+                            or exec_result.outputs
                             or any(not c.get("shim")
                                    for c in exec_result.commands_run)):
                         turn_wrote = True
@@ -3260,7 +3282,41 @@ class Agent:
 
                 break
 
-            full_response = _clean_response("\n\n".join(response_parts) if response_parts else full_response)
+            # Read-only/Safe modes never run project actions, but they may still
+            # create a downloadable chat output with <download_file>.
+            if not self.full_capability:
+                try:
+                    self._executor.conversation_id = getattr(self, "_active_conversation_id", "") or ""
+                    partial_sources = "\n\n".join(response_parts) if response_parts else full_response
+                    saved_outputs, output_failures = self._executor.execute_downloads(partial_sources)
+                    if saved_outputs:
+                        download_outputs.extend(saved_outputs)
+                        did_any_action = True
+                    for failure in output_failures:
+                        self.working_mem.error(failure)
+                except Exception as exc:
+                    self.working_mem.error(f"Output artifact handling failed: {exc}")
+
+            from src.core.outputs import strip_download_tags
+            raw_joined = "\n\n".join(response_parts) if response_parts else full_response
+            full_response = _clean_response(strip_download_tags(raw_joined))
+            unique_outputs: List[Dict] = []
+            seen_output_ids = set()
+            for output in download_outputs:
+                if not isinstance(output, dict):
+                    continue
+                oid = str(output.get("id") or output.get("path") or "")
+                if not oid or oid in seen_output_ids:
+                    continue
+                seen_output_ids.add(oid)
+                unique_outputs.append(output)
+            if unique_outputs:
+                notes = "\n".join(
+                    f"Downloadable artifact ready: `{item.get('name', 'output')}` "
+                    f"({int(item.get('size') or 0):,} bytes, verified)."
+                    for item in unique_outputs
+                )
+                full_response = (full_response + ("\n\n" if full_response else "") + notes).strip()
             was_stopped = stopped()
             if was_stopped:
                 full_response = (full_response + "\n\n(Stopped by user — partial work above is saved.)").strip()
@@ -3281,7 +3337,7 @@ class Agent:
             # delivering it.
             wrote_something = any(
                 t.get("tool") in _WRITE_TOOLS for t in all_tool_results)
-            did_work = bool(did_any_action or execution_files or wrote_something)
+            did_work = bool(did_any_action or execution_files or download_outputs or wrote_something)
             if was_stopped:
                 save_checkpoint(
                     status="completed",
@@ -3358,6 +3414,7 @@ class Agent:
                 "changes": changes,
                 "checkpoint_id": checkpoint_id,
                 "artifacts": list(dict.fromkeys(execution_files)),
+                "outputs": unique_outputs,
                 "validation": validation,
                 "run_control": active_control,
                 "completion": completion,
@@ -3412,7 +3469,8 @@ class Agent:
                     },
                     "mode_switch": self._last_mode_switch,
                     "iterations": iteration, "checkpoint_id": checkpoint_id,
-                    "artifacts": list(dict.fromkeys(execution_files))}
+                    "artifacts": list(dict.fromkeys(execution_files)),
+                    "outputs": download_outputs}
 
         except Exception as exc:
             import traceback

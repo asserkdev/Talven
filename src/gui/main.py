@@ -860,6 +860,169 @@ class ChatPopout(QMainWindow):
         super().closeEvent(event)
 
 
+class ArtifactCard(QFrame):
+    """Verified downloadable chat output with Preview/Open/Copy/Save As."""
+
+    def __init__(self, artifact, *, store=None, parent=None):
+        super().__init__(parent)
+        self.setObjectName("ArtifactCard")
+        self.artifact = dict(artifact) if isinstance(artifact, dict) else {}
+        self.artifact_id = str(self.artifact.get("id") or "")
+        from src.core.outputs import OutputStore
+        self.store = store or OutputStore()
+        self._verification = None
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 10, 12, 10)
+        outer.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.name_label = QLabel(str(self.artifact.get("name") or "output"))
+        self.name_label.setObjectName("CardTitle")
+        self.name_label.setWordWrap(True)
+        self.name_label.setToolTip(str(self.artifact.get("path") or ""))
+        top.addWidget(self.name_label, 1)
+        kind = str(self.artifact.get("kind") or "file")
+        self.kind_label = QLabel(kind.upper())
+        self.kind_label.setObjectName("SmallLabel")
+        top.addWidget(self.kind_label)
+        outer.addLayout(top)
+
+        self.meta_label = QLabel("Checking file...")
+        self.meta_label.setObjectName("Muted")
+        self.meta_label.setWordWrap(True)
+        outer.addWidget(self.meta_label)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
+        self.preview_button = QPushButton("Preview")
+        self.preview_button.setObjectName("CardAction")
+        self.preview_button.setToolTip("Preview this output without changing it")
+        self.preview_button.clicked.connect(self.preview)
+        actions.addWidget(self.preview_button)
+        self.open_button = QPushButton("Open")
+        self.open_button.setObjectName("CardAction")
+        self.open_button.setToolTip("Open the verified file with its default desktop app")
+        self.open_button.clicked.connect(self.open_external)
+        actions.addWidget(self.open_button)
+        self.copy_button = QPushButton("Copy")
+        self.copy_button.setObjectName("CardAction")
+        self.copy_button.setToolTip("Copy the complete text of this output")
+        self.copy_button.clicked.connect(self.copy_content)
+        actions.addWidget(self.copy_button)
+        actions.addStretch()
+        self.save_button = QPushButton("Save As...")
+        self.save_button.setObjectName("CardAction")
+        self.save_button.setToolTip("Download this verified output to a destination you choose")
+        self.save_button.clicked.connect(self.save_as)
+        actions.addWidget(self.save_button)
+        outer.addLayout(actions)
+        self.refresh_verification()
+
+    def refresh_verification(self):
+        if not self.artifact_id:
+            self._verification = {"ok": False, "error": "Output artifact has no id."}
+        else:
+            try:
+                self._verification = self.store.refresh(self.artifact_id)
+            except Exception as exc:
+                self._verification = {"ok": False, "error": str(exc)}
+        ok = bool(self._verification.get("ok"))
+        size = int(self._verification.get("size") or self.artifact.get("size") or 0)
+        if ok:
+            self.meta_label.setText(
+                f"Verified complete - {size:,} bytes - SHA-256 {str(self._verification.get('sha256', ''))[:12]}...")
+        else:
+            self.meta_label.setText(
+                "Not downloadable: " + str(self._verification.get("error") or "verification failed"))
+        for button in (self.open_button, self.copy_button, self.save_button, self.preview_button):
+            button.setEnabled(ok)
+        self.copy_button.setVisible(bool(self._verification.get("previewable")))
+        return self._verification if ok else None
+
+    def preview(self):
+        check = self.refresh_verification()
+        if not check:
+            return
+        result = self.store.preview(self.artifact_id)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Preview - {check.get('name', 'output')}")
+        dialog.resize(720, 520)
+        layout = QVBoxLayout(dialog)
+        viewer = QTextEdit()
+        viewer.setReadOnly(True)
+        viewer.setObjectName("TerminalOutput")
+        if result.get("binary"):
+            viewer.setPlainText(str(result.get("note") or "Binary output. Use Open to view it."))
+        else:
+            viewer.setPlainText(str(result.get("text") or ""))
+        layout.addWidget(viewer, 1)
+        if result.get("note"):
+            note = QLabel(str(result["note"]))
+            note.setObjectName("Muted")
+            layout.addWidget(note)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+        dialog.exec()
+
+    def open_external(self):
+        check = self.refresh_verification()
+        if not check:
+            return
+        try:
+            from PyQt6.QtCore import QUrl
+            from PyQt6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(check["path"])))
+        except Exception as exc:
+            parent = self.window()
+            if hasattr(parent, "show_toast"):
+                parent.show_toast(f"Could not open output: {exc}", kind="error")
+
+    def copy_content(self):
+        check = self.refresh_verification()
+        if not check:
+            return
+        try:
+            text = self.store.read_text(self.artifact_id)
+            QApplication.clipboard().setText(text)
+            parent = self.window()
+            if hasattr(parent, "show_toast"):
+                parent.show_toast("Output copied to clipboard.")
+        except Exception as exc:
+            parent = self.window()
+            if hasattr(parent, "show_toast"):
+                parent.show_toast(f"Could not copy output: {exc}", kind="error")
+
+    def save_as(self, destination=None):
+        check = self.refresh_verification()
+        if not check:
+            return {"ok": False, "error": "Output is not verification-ready."}
+        if destination is None:
+            default_dir = ""
+            try:
+                from PyQt6.QtCore import QStandardPaths
+                default_dir = QStandardPaths.writableLocation(
+                    QStandardPaths.StandardLocation.DownloadLocation) or ""
+            except Exception:
+                default_dir = ""
+            if not default_dir:
+                default_dir = str(Path.home() / "Downloads")
+            suggested = str(Path(default_dir) / str(check.get("name") or "output"))
+            destination, _selected = QFileDialog.getSaveFileName(
+                self, "Save output as", suggested)
+            if not destination:
+                return {"ok": False, "cancelled": True}
+        result = self.store.save_as(self.artifact_id, destination)
+        parent = self.window()
+        if hasattr(parent, "show_toast"):
+            if result.get("ok"):
+                parent.show_toast(f"Saved {result.get('name')} to {result.get('path')}.", kind="success")
+            else:
+                parent.show_toast(f"Could not save output: {result.get('error')}", kind="error")
+        return result
+
+
 class MessageCard(QFrame):
     """Chat message card with syntax highlighting, regenerate, branch, and rating."""
 
@@ -868,12 +1031,15 @@ class MessageCard(QFrame):
     rating_submitted     = pyqtSignal(int, int)
     edit_requested       = pyqtSignal(int)
 
-    def __init__(self, role, text="", parent=None, msg_index=0, show_time=False, timestamp=""):
+    def __init__(self, role, text="", parent=None, msg_index=0, show_time=False, timestamp="",
+                 artifacts=None, conversation_id=""):
         super().__init__(parent)
 
         self.role = role
         self._stream_text = text
         self.msg_index = msg_index
+        self.conversation_id = str(conversation_id or "")
+        self._artifact_widgets = []
 
         self.setObjectName(
             "UserMessage" if role == "user" else "AssistantMessage"
@@ -982,6 +1148,33 @@ class MessageCard(QFrame):
                 self.browser.setMarkdown(text)
 
         outer.addWidget(self.browser)
+
+        self.artifacts_container = QWidget()
+        self._artifacts_layout = QVBoxLayout(self.artifacts_container)
+        self._artifacts_layout.setContentsMargins(0, 4, 0, 0)
+        self._artifacts_layout.setSpacing(6)
+        self.artifacts_container.hide()
+        outer.addWidget(self.artifacts_container)
+        if artifacts:
+            self.set_artifacts(artifacts)
+
+    def set_artifacts(self, artifacts):
+        """Show verified downloadable artifact cards instead of inline dumps."""
+        while self._artifacts_layout.count():
+            item = self._artifacts_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._artifact_widgets = []
+        cards = []
+        for artifact in artifacts or []:
+            if not isinstance(artifact, dict):
+                continue
+            card = ArtifactCard(artifact, parent=self.artifacts_container)
+            cards.append(card)
+            self._artifact_widgets.append(card)
+            self._artifacts_layout.addWidget(card)
+        self.artifacts_container.setVisible(bool(cards))
 
     def _update_height(self, size):
         """Resize browser height to match document content exactly."""
@@ -7294,8 +7487,10 @@ class TalvenWindow(QMainWindow):
         conversation = next(
             (item for item in self.conversations if item.get("id") == conv_id), None)
         if conversation is not None:
-            conversation.setdefault("messages", []).append({
-                "role": "assistant", "content": response, "timestamp": time.time()})
+            quick_message = {"role": "assistant", "content": response, "timestamp": time.time()}
+            if isinstance(result, dict) and isinstance(result.get("outputs"), list) and result.get("outputs"):
+                quick_message["artifacts"] = [item for item in result["outputs"] if isinstance(item, dict)]
+            conversation.setdefault("messages", []).append(quick_message)
             conversation["updated"] = time.time()
             try:
                 write_json(CONVERSATIONS_FILE, self.conversations)
@@ -7658,6 +7853,8 @@ class TalvenWindow(QMainWindow):
                 msg_index=i,
                 show_time=show_time,
                 timestamp=stamp,
+                artifacts=message.get("artifacts") or [],
+                conversation_id=self.active_conversation.get("id", ""),
             )
             if message.get("role") == "assistant":
                 cid = self.active_conversation.get("id", "")
@@ -8438,10 +8635,15 @@ class TalvenWindow(QMainWindow):
         # If streaming already populated the visible card, replace it with the
         # final response and synchronize its backing stream text. Background
         # chats have no visible card; their transcript updates below.
+        result_outputs = []
+        if isinstance(result, dict):
+            result_outputs = [item for item in (result.get("outputs") or []) if isinstance(item, dict)]
         if is_active and self.current_assistant_card:
             try:
                 self.current_assistant_card._stream_text = response
                 self.current_assistant_card.set_text(response)
+                self.current_assistant_card.conversation_id = str(conv_id or "")
+                self.current_assistant_card.set_artifacts(result_outputs)
             except RuntimeError:
                 self.current_assistant_card = None
         if is_active and self.current_run_card and isinstance(result, dict):
@@ -8451,11 +8653,14 @@ class TalvenWindow(QMainWindow):
                 self.current_run_card = None
 
         if target is not None:
-            target["messages"].append({
+            assistant_message = {
                 "role": "assistant",
                 "content": response,
                 "timestamp": time.time(),
-            })
+            }
+            if result_outputs:
+                assistant_message["artifacts"] = result_outputs
+            target["messages"].append(assistant_message)
 
             target["updated"] = time.time()
 

@@ -27,6 +27,7 @@ import re
 import pathlib
 from typing import Callable, Dict, List, Optional, Tuple
 from src.tools.terminal import TerminalTool
+from src.core.outputs import OutputError, OutputStore, save_download_tags
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -101,11 +102,12 @@ class ExecutionResult:
         self.commands_run:   List[Dict]             = []   # {cmd, rc, output}
         self.dirs_created:   List[str]              = []
         self.tasks_created:  List[str]              = []   # task titles
+        self.outputs:        List[Dict]             = []   # verified downloadable artifacts
         self.errors:         List[str]              = []
 
     def any_action(self) -> bool:
         return bool(self.files_written or self.commands_run or self.dirs_created
-                    or self.tasks_created)
+                    or self.tasks_created or self.outputs)
 
     def summary(self) -> str:
         parts = []
@@ -116,6 +118,9 @@ class ExecutionResult:
             parts.append(f"Dirs created: {', '.join(self.dirs_created)}")
         if self.tasks_created:
             parts.append(f"Tasks created: {', '.join(self.tasks_created)}")
+        if self.outputs:
+            names = ", ".join(str(item.get("name", "output")) for item in self.outputs)
+            parts.append(f"Downloadable outputs verified: {names}")
         if self.commands_run:
             for c in self.commands_run:
                 rc = c.get("returncode", "?")
@@ -306,6 +311,9 @@ class AutonomousExecutor:
         self.conversation_id: str = ""
         # Optional: active mission goal the agent is working toward.
         self.goal_id: str = ""
+        # Chat-generated files go to Talven's verified output store, never into
+        # an arbitrary project path unless the model used a project write tag.
+        self.output_store = OutputStore()
 
     def _emit(self, msg: str) -> None:
         if self.on_action:
@@ -383,6 +391,12 @@ class AutonomousExecutor:
                          getattr(self, "conversation_id", ""), result,
                          getattr(self, "goal_id", ""))
 
+        # 5b. download_file tags create verified downloadable outputs in
+        #     Talven's output store (NOT in the project workspace).
+        outputs, output_errors = self.execute_downloads(response_text)
+        result.outputs.extend(outputs)
+        result.errors.extend(output_errors)
+
         # 6. Unknown PAIRED action tags are surfaced as errors (fed back
         #    into the prompt via working memory) so the model learns the
         #    vocabulary instead of silently believing a no-op tag worked.
@@ -393,16 +407,41 @@ class AutonomousExecutor:
                 re.finditer(r"<([a-zA-Z_][a-zA-Z0-9_]*)\b[^<>]*>.*?</\1>",
                             response_text, re.DOTALL | re.IGNORECASE))):
             if unknown in ("write_file", "create_file", "append_file", "run_command",
-                           "create_dir", "create_task", "code", "pre", "div", "span",
+                           "create_dir", "create_task", "download_file",
+                           "code", "pre", "div", "span",
                            "p", "b", "i", "u", "a", "br", "hr", "h1", "h2", "h3",
                            "ul", "ol", "li", "table", "tr", "td", "strong", "em"):
                 continue
             result.errors.append(
                 f"Unknown action tag <{unknown}> ignored — supported: "
                 "write_file, create_file, append_file, run_command, "
-                "create_dir, create_task.")
+                "create_dir, create_task, download_file.")
 
         return result
+
+    def execute_downloads(self, response_text: str) -> Tuple[List[Dict], List[str]]:
+        """Save explicit <download_file> tags into the verified output store.
+
+        Safe for read-only modes: only downloadable chat outputs are created and
+        the project workspace is never touched.
+        """
+        if "<download_file" not in (response_text or "").lower():
+            return [], []
+        artifacts: List[Dict] = []
+        errors: List[str] = []
+        store = getattr(self, "output_store", None) or OutputStore()
+        self.output_store = store
+        saved, failures = save_download_tags(
+            response_text, conversation_id=getattr(self, "conversation_id", ""), store=store,
+        )
+        for artifact in saved:
+            self._emit(f"Verified output artifact: {artifact.get('name', 'output')} "
+                       f"({artifact.get('size', 0)} bytes)")
+            artifacts.append(artifact)
+        for failure in failures:
+            self._emit(f"Output artifact failed verification: {failure}")
+            errors.append(f"Output artifact failed verification: {failure}")
+        return artifacts, errors
 
     @staticmethod
     def _looks_like_file_content(content: str, path: str) -> bool:
@@ -457,9 +496,14 @@ Never put tool names like list_files, read_file, or search inside run_command;
 to inspect the project, use <run_command>list_files</run_command> with no
 arguments at all, or just ask for the file with read_file in chat.
 To plan visibly, create one tracked task per phase with:
-<create_task>Phase title — one line</create_task>
-Only these six tags do anything: write_file, create_file, append_file,
-run_command, create_dir, create_task. Anything else in <angle brackets>
+<create_task>Phase title - one line</create_task>
+When the user asks for a downloadable file, report, image, or archive that is NOT
+a project edit, emit a downloadable output with:
+<download_file name="report.md" mime="text/markdown">complete content</download_file>
+Talven verifies it and shows a Download / Save As card; it is never silently
+written into the project. Project changes continue to use write_file/create_file.
+Only these seven tags do anything: write_file, create_file, append_file,
+run_command, create_dir, create_task, download_file. Anything else in <angle brackets>
 is ignored.
 Design documents are not implementation. A .md file describing an
 architecture does not build anything — the user asked for a working
