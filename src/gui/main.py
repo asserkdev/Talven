@@ -844,6 +844,7 @@ class MessageCard(QFrame):
     regenerate_requested = pyqtSignal(int)
     branch_requested     = pyqtSignal(int)
     rating_submitted     = pyqtSignal(int, int)
+    edit_requested       = pyqtSignal(int)
 
     def __init__(self, role, text="", parent=None, msg_index=0, show_time=False, timestamp=""):
         super().__init__(parent)
@@ -880,6 +881,12 @@ class MessageCard(QFrame):
             copy_code.setToolTip("Copy all code blocks from this response")
             copy_code.clicked.connect(self.copy_code)
             name_row.addWidget(copy_code)
+            copy_all = QPushButton("Copy")
+            copy_all.setObjectName("CardAction")
+            copy_all.setFixedHeight(22)
+            copy_all.setToolTip("Copy the full response as plain text")
+            copy_all.clicked.connect(self.copy_text)
+            name_row.addWidget(copy_all)
             speak = QPushButton("🔊")
             speak.setObjectName("CardAction")
             speak.setFixedHeight(22)
@@ -887,7 +894,7 @@ class MessageCard(QFrame):
             speak.clicked.connect(self.speak)
             name_row.addWidget(speak)
             for btn_text, sig in [
-                ("Regen",  lambda: self.regenerate_requested.emit(self.msg_index)),
+                ("Retry",  lambda: self.regenerate_requested.emit(self.msg_index)),
                 ("Branch", lambda: self.branch_requested.emit(self.msg_index)),
                 ("+1",     lambda: self.rating_submitted.emit(self.msg_index, 1)),
                 ("-1",     lambda: self.rating_submitted.emit(self.msg_index, -1)),
@@ -897,6 +904,19 @@ class MessageCard(QFrame):
                 btn.setFixedHeight(22)
                 btn.clicked.connect(sig)
                 name_row.addWidget(btn)
+        else:
+            copy_all = QPushButton("Copy")
+            copy_all.setObjectName("CardAction")
+            copy_all.setFixedHeight(22)
+            copy_all.setToolTip("Copy this message as plain text")
+            copy_all.clicked.connect(self.copy_text)
+            name_row.addWidget(copy_all)
+            edit = QPushButton("Edit")
+            edit.setObjectName("CardAction")
+            edit.setFixedHeight(22)
+            edit.setToolTip("Edit this message and continue from here")
+            edit.clicked.connect(lambda: self.edit_requested.emit(self.msg_index))
+            name_row.addWidget(edit)
 
         outer.addLayout(name_row)
 
@@ -963,6 +983,13 @@ class MessageCard(QFrame):
         parent = self.window()
         if hasattr(parent, "show_toast"):
             parent.show_toast("Code copied to clipboard." if blocks else "Response copied to clipboard.")
+
+    def copy_text(self):
+        """Copy the whole message, independent of the rendered selection."""
+        QApplication.clipboard().setText(self._stream_text)
+        parent = self.window()
+        if hasattr(parent, "show_toast"):
+            parent.show_toast("Message copied to clipboard.")
 
     def speak(self):
         """Read this response aloud via Windows speech."""
@@ -1182,6 +1209,18 @@ class SettingsDialog(QDialog):
         notify_note = QLabel("Toast + sound when a background chat finishes while you work elsewhere.")
         notify_note.setObjectName("Muted"); notify_note.setWordWrap(True)
         cf.addRow("Background finish alerts", self.notify_background); cf.addRow("", notify_note)
+
+        self.notify_system = QCheckBox()
+        self.notify_system.setChecked(self.settings.get("notify_system", True))
+        system_note = QLabel("Desktop notifications for finished tasks, questions that need you, and important errors — shown even when the window is hidden.")
+        system_note.setObjectName("Muted"); system_note.setWordWrap(True)
+        cf.addRow("Desktop notifications", self.notify_system); cf.addRow("", system_note)
+
+        self.close_to_tray = QCheckBox()
+        self.close_to_tray.setChecked(self.settings.get("close_to_tray", False))
+        tray_note = QLabel("Off by default: closing the window exits Talven. When enabled, closing keeps Talven running in the notification area so background runs and the quick prompt keep working.")
+        tray_note.setObjectName("Muted"); tray_note.setWordWrap(True)
+        cf.addRow("Keep running when closed", self.close_to_tray); cf.addRow("", tray_note)
 
         tabs.addTab(chat, "Chat")
 
@@ -1452,6 +1491,19 @@ class SettingsDialog(QDialog):
             QLabel("Ctrl + Enter")
         )
 
+        self.quick_prompt_shortcut = QLineEdit(
+            str(self.settings.get("quick_prompt_shortcut", "Ctrl+Alt+Space")))
+        self.quick_prompt_shortcut.setPlaceholderText("Ctrl+Alt+Space")
+        self.quick_prompt_shortcut.setToolTip(
+            "System-wide shortcut that opens the Quick prompt window from any application. "
+            "Needs at least one modifier (Ctrl, Alt, Shift or Win).")
+        sf.addRow("Quick prompt (global)", self.quick_prompt_shortcut)
+        hotkey_note = QLabel(
+            "A system-wide shortcut is registered with Windows. If another application "
+            "already owns the combination, Talven says so and falls back to an in-app shortcut.")
+        hotkey_note.setObjectName("Muted"); hotkey_note.setWordWrap(True)
+        sf.addRow("", hotkey_note)
+
         tabs.addTab(shortcuts, "Shortcuts")
 
         # Advanced
@@ -1528,6 +1580,9 @@ class SettingsDialog(QDialog):
             "stream": self.stream.isChecked(),
             "enter_to_send": self.enter_to_send.isChecked(),
             "notify_background": self.notify_background.isChecked(),
+            "notify_system": self.notify_system.isChecked(),
+            "close_to_tray": self.close_to_tray.isChecked(),
+            "quick_prompt_shortcut": self.quick_prompt_shortcut.text().strip() or "Ctrl+Alt+Space",
             "auto_read": self.auto_read.isChecked(),
             "temperature": self.temperature.value(),
             "response_max_tokens": self.response_max_tokens.value(),
@@ -1696,8 +1751,11 @@ class TalvenWindow(QMainWindow):
                 "desktop_operator_enabled": True, "autonomy_level": "Full project",
                 "max_autonomous_phases": 360, "run_budget_hours": 5,
                 "max_continuations": 12, "stall_limit": 4, "keep_backups": 5,
-                "notify_sound": True, "confirm_bulk_delete": True,
+                "notify_sound": True, "notify_system": True,
+                "confirm_bulk_delete": True,
                 "toast_seconds": 4, "notify_background": True,
+                "close_to_tray": False, "tray_enabled": True,
+                "quick_prompt_shortcut": "Ctrl+Alt+Space",
                 "default_image_preset": "icon", "recall_limit": 10,
                 "max_tree_depth": 4, "max_bg_jobs": 5, "debug": False,
             }
@@ -1775,6 +1833,23 @@ class TalvenWindow(QMainWindow):
         self.apply_theme()
         self.install_shortcuts()
         self.refresh_all()
+
+        # The notification area and the system-wide quick prompt are optional;
+        # both degrade to no-ops when the platform cannot provide them.
+        self.tray = None
+        self._hotkey = None
+        self.quick_popup = None
+        self._quitting = False
+        try:
+            from src.gui.tray import TrayController
+
+            if self.settings.get("tray_enabled", True):
+                self.tray = TrayController(self)
+                if not self.tray.setup(self.windowIcon()):
+                    self.tray = None
+        except Exception:
+            self.tray = None
+        self._setup_global_hotkey()
         # Restore chatbot mode toggle state
         if self.settings.get("chatbot_mode", False):
             self.mode_button.setChecked(True)
@@ -1897,6 +1972,31 @@ class TalvenWindow(QMainWindow):
     def closeEvent(self, event):
         """Mark a clean shutdown and persist everything, so the next
         launch can tell a restart from a crash."""
+        if (not getattr(self, "_quitting", False)
+                and getattr(self, "tray", None) is not None
+                and self.tray.available
+                and bool(self.settings.get("close_to_tray", False))):
+            # Keep runs alive in the notification area instead of quitting.
+            try:
+                event.ignore()
+                self.hide()
+                self.tray.notify(
+                    "Talven is still running. Use the tray icon or the quick-prompt "
+                    "shortcut to bring it back.", title="Talven")
+                return
+            except Exception:
+                pass
+        self._quitting = True
+        try:
+            if self._hotkey is not None:
+                self._hotkey.unregister()
+        except Exception:
+            pass
+        try:
+            if self.tray is not None and self.tray.icon is not None:
+                self.tray.icon.hide()
+        except Exception:
+            pass
         # Stop live runs first: destroying a running QThread aborts the
         # process ("QThread: Destroyed while thread is still running").
         try:
@@ -6784,6 +6884,251 @@ class TalvenWindow(QMainWindow):
         self.addAction(action)
 
     # --------------------------------------------------------
+    # Notification area, global quick prompt, and system notifications
+    # --------------------------------------------------------
+
+    def _setup_global_hotkey(self) -> None:
+        """(Re)register the configurable system-wide quick-prompt key."""
+        try:
+            from src.gui.quick_popup import GlobalHotkey
+        except Exception:
+            return
+        if self._hotkey is not None:
+            try:
+                self._hotkey.unregister()
+            except Exception:
+                pass
+        sequence = str(self.settings.get("quick_prompt_shortcut", "Ctrl+Alt+Space")).strip()
+        if not sequence:
+            self._hotkey = None
+            return
+        try:
+            self._hotkey = GlobalHotkey(self, sequence)
+            self._hotkey.activated.connect(self.show_quick_prompt)
+        except Exception:
+            self._hotkey = None
+
+    def show_main_window(self) -> None:
+        """Return from the notification area without creating a second window."""
+        try:
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            self.input.setFocus()
+        except Exception:
+            pass
+
+    def quit_from_tray(self) -> None:
+        """Quit even when close-to-tray is enabled."""
+        self._quitting = True
+        try:
+            if self._hotkey is not None:
+                self._hotkey.unregister()
+        except Exception:
+            pass
+        try:
+            if self.tray is not None and self.tray.icon is not None:
+                self.tray.icon.hide()
+        except Exception:
+            pass
+        self.close()
+        try:
+            QApplication.quit()
+        except Exception:
+            pass
+
+    def show_quick_prompt(self) -> None:
+        """Open the one reusable quick-prompt window (never a second instance)."""
+        try:
+            if self.quick_popup is None:
+                from src.gui.quick_popup import QuickPromptPopup
+
+                self.quick_popup = QuickPromptPopup(self)
+            self.quick_popup.open()
+        except Exception as exc:
+            self.show_toast(f"Could not open the quick prompt: {exc}", kind="error")
+
+    def toggle_quick_prompt(self) -> None:
+        try:
+            if self.quick_popup is not None and self.quick_popup.isVisible():
+                self.quick_popup.hide()
+                return
+        except RuntimeError:
+            self.quick_popup = None
+        self.show_quick_prompt()
+
+    def _quick_conversation(self) -> dict:
+        """One durable conversation for quick prompts; never a new session per use."""
+        for conversation in self.conversations:
+            if conversation.get("id") == "quick-prompts":
+                return conversation
+        conversation = {
+            "id": "quick-prompts",
+            "title": "Quick prompts",
+            "created": time.time(),
+            "updated": time.time(),
+            "messages": [],
+            "quick": True,
+        }
+        self.conversations.insert(0, conversation)
+        try:
+            write_json(CONVERSATIONS_FILE, self.conversations)
+        except Exception:
+            pass
+        return conversation
+
+    def quick_prompt(self, text: str, popup=None) -> dict:
+        """Run one prompt from the popup, isolated in the quick-prompts chat.
+
+        Approval-required modes are refused here rather than silently running
+        without the Run Plan review the main window would show.
+        """
+        text = str(text or "").strip()
+        if not text:
+            return {"success": False, "error": "Type a prompt first."}
+        mode = "Ask"
+        try:
+            mode = self.work_mode_selector.currentText()
+        except Exception:
+            mode = str(self.settings.get("work_mode", "Ask"))
+        try:
+            from src.core.interaction import requires_approval
+
+            needs_approval = requires_approval(mode)
+        except Exception:
+            needs_approval = mode in {"Build", "Uncensored"}
+        if needs_approval:
+            return {
+                "success": False,
+                "error": (f"Quick prompt does not run {mode} without the Run Plan "
+                          "approval. Open Talven and send it there."),
+            }
+        conversation = self._quick_conversation()
+        conv_id = conversation["id"]
+        if self.workers.get(conv_id) is not None:
+            return {"success": False,
+                    "error": "The quick prompt is already running. Wait for it or press Stop."}
+        agent = self._conversation_agent(conv_id)
+        if agent is None:
+            return {"success": False,
+                    "error": "Talven is still connecting to the local model."}
+        try:
+            agent.work_mode = mode
+            agent.mode = "chatbot" if mode == "Ask" else "developer"
+            agent.coding_workflow = self.settings.get("coding_workflow", "Auto")
+            agent.model_profile = self.settings.get("model_profile", "balanced")
+            agent.max_tokens = int(self.settings.get("response_max_tokens", 768))
+        except Exception:
+            pass
+
+        conversation.setdefault("messages", []).append(
+            {"role": "user", "content": text, "timestamp": time.time()})
+        conversation["updated"] = time.time()
+        try:
+            write_json(CONVERSATIONS_FILE, self.conversations)
+        except Exception:
+            pass
+
+        worker = AIWorker(
+            agent,
+            text,
+            stream_enabled=bool(self.settings.get("stream", True)),
+            conv_id=conv_id,
+        )
+        self.workers[conv_id] = worker
+        buffer = {"text": ""}
+
+        def _token(tok, target=popup, acc=buffer):
+            acc["text"] += str(tok)
+            if target is not None:
+                try:
+                    target.on_token(acc["text"])
+                except RuntimeError:
+                    pass
+
+        worker.token.connect(_token)
+        worker.finished.connect(
+            lambda result, cid=conv_id, target=popup: self._quick_prompt_finished(
+                cid, result, target)
+        )
+        worker.start()
+        try:
+            self.refresh_chat_list()
+        except Exception:
+            pass
+        return {"success": True, "conv_id": conv_id}
+
+    def _quick_prompt_finished(self, conv_id: str, result, popup=None) -> None:
+        self.workers.pop(conv_id, None)
+        ok = True
+        if isinstance(result, dict):
+            ok = bool(result.get("success", True))
+            response = str(result.get("response") or result.get("error") or "")
+        else:
+            response = str(result or "")
+        if not ok and not response:
+            response = "The run did not finish."
+        conversation = next(
+            (item for item in self.conversations if item.get("id") == conv_id), None)
+        if conversation is not None:
+            conversation.setdefault("messages", []).append({
+                "role": "assistant", "content": response, "timestamp": time.time()})
+            conversation["updated"] = time.time()
+            try:
+                write_json(CONVERSATIONS_FILE, self.conversations)
+            except Exception:
+                pass
+            try:
+                self.conversation_updated.emit(conv_id)
+            except Exception:
+                pass
+        if popup is not None:
+            try:
+                popup.on_finished(response, ok)
+            except RuntimeError:
+                pass
+        try:
+            self.refresh_chat_list()
+        except Exception:
+            pass
+        try:
+            if self.tray is not None and (not self.isVisible() or popup is not None):
+                self.tray.notify(
+                    "Quick prompt finished." if ok else f"Quick prompt failed: {response[:160]}",
+                    kind="normal" if ok else "error",
+                    title="Talven quick prompt",
+                )
+        except Exception:
+            pass
+        if not ok:
+            try:
+                self.show_toast(f"Quick prompt failed: {response[:200]}", kind="error")
+            except Exception:
+                pass
+
+    def stop_quick_prompt(self, conv_id: str = "") -> None:
+        conv_id = str(conv_id or "quick-prompts")
+        worker = self.workers.get(conv_id)
+        if worker is not None:
+            try:
+                worker.request_stop()
+            except Exception:
+                pass
+
+    def _notify_system(self, text: str, kind: str = "normal",
+                       title: str = "Talven") -> bool:
+        """Desktop notification; only when enabled and the tray exists."""
+        try:
+            if not bool(self.settings.get("notify_system", True)):
+                return False
+            if self.tray is None:
+                return False
+            return self.tray.notify(text, kind=kind, title=title)
+        except Exception:
+            return False
+
+    # --------------------------------------------------------
     # AI startup
     # --------------------------------------------------------
 
@@ -7012,6 +7357,38 @@ class TalvenWindow(QMainWindow):
         # elsewhere.  Offer it again now that the chat is visible.
         QTimer.singleShot(0, lambda cid=cid: self._offer_pending_question(cid))
 
+    def edit_message(self, index: int):
+        """Load a user message back into the composer and drop its reactions.
+
+        Editing is an explicit branch point: the edited prompt and everything
+        the model said after it are removed so the next send cannot duplicate the
+        old exchange. A run in this chat must finish or stop first.
+        """
+        conversation = self.active_conversation or {}
+        conv_id = conversation.get("id", "")
+        if conv_id and self.workers.get(conv_id) is not None:
+            self.show_toast("Stop this chat's current run before editing a message.")
+            return
+        messages = conversation.get("messages", [])
+        if not (0 <= int(index) < len(messages)):
+            return
+        message = messages[int(index)]
+        if message.get("role") != "user":
+            return
+        text = str(message.get("content", ""))
+        if not text.strip():
+            return
+        del messages[int(index):]
+        conversation["updated"] = time.time()
+        try:
+            write_json(CONVERSATIONS_FILE, self.conversations)
+        except Exception:
+            pass
+        self.input.setPlainText(text)
+        self.input.setFocus()
+        self.render_conversation()
+        self.show_toast("Message loaded for editing — send to continue from here.")
+
     def render_conversation(self):
         # Preserve a reader's scroll position: only follow the bottom when the
         # view was already there (or the caller explicitly asked for it, e.g.
@@ -7070,6 +7447,8 @@ class TalvenWindow(QMainWindow):
                 card.rating_submitted.connect(
                     lambda idx, r, cid2=cid: self.save_rating(cid2, idx, r)
                 )
+            else:
+                card.edit_requested.connect(self.edit_message)
             self.chat_layout.addWidget(card)
 
         # A run is live in this chat: show a placeholder card so streamed
@@ -7407,6 +7786,11 @@ class TalvenWindow(QMainWindow):
         )
         self.workers[conv_id] = worker
         self.current_worker = worker
+        try:
+            if self.tray is not None:
+                self.tray.set_running(True)
+        except Exception:
+            pass
 
         worker.token.connect(
             lambda tok, cid=conv_id: self.on_token(tok, cid)
@@ -7579,6 +7963,11 @@ class TalvenWindow(QMainWindow):
                 self.activity_now.setText("Idle")
             self._update_stop_visibility()
             self.refresh_chat_list()
+            try:
+                if self.tray is not None:
+                    self.tray.set_running(bool(self.workers))
+            except Exception:
+                pass
 
     def _maybe_ask_user(self, result, conv_id=None):
         """The agent paused mid-run with a question: present options and
@@ -7607,11 +7996,17 @@ class TalvenWindow(QMainWindow):
                     return  # chat deleted mid-run; drop the question
                 self.show_toast(
                     f"Chat '{title[:40]}' needs your input — open it to answer.")
+                self._notify_system(
+                    f"Chat '{title[:40]}' needs your input: {question[:140]}",
+                    kind="warning", title="Talven needs input")
                 self.log_activity(
                     f"Agent asks in '{title[:60]}': {question[:120]}")
                 return
             options = [str(o) for o in (payload.get("options", []) or []) if str(o).strip()]
             self.log_activity(f"Agent asks: {question[:120]}")
+            self._notify_system(
+                f"Talven needs your input: {question[:140]}",
+                kind="warning", title="Talven needs input")
             self._ask_pending_question(
                 conv_id or active_id,
                 question,
@@ -8597,6 +8992,23 @@ class TalvenWindow(QMainWindow):
         try:
             self.refresh_models()
             self._refresh_agent_control_center()
+        except Exception:
+            pass
+        try:
+            self._setup_global_hotkey()
+        except Exception:
+            pass
+        try:
+            if settings.get("tray_enabled", True) and self.tray is None:
+                from src.gui.tray import TrayController
+
+                self.tray = TrayController(self)
+                if not self.tray.setup(self.windowIcon()):
+                    self.tray = None
+            elif not settings.get("tray_enabled", True) and self.tray is not None:
+                if self.tray.icon is not None:
+                    self.tray.icon.hide()
+                self.tray = None
         except Exception:
             pass
 
@@ -9715,6 +10127,16 @@ QFormLayout QLabel {{
         )
 
         toast.show()
+
+        # A toast inside a hidden or minimised window is invisible.  Mirror the
+        # important ones into a real desktop notification so completed work,
+        # errors, and questions still reach the user.
+        try:
+            if kind in {"error", "success", "warning"}:
+                if kind == "error" or not self.isActiveWindow() or self.isMinimized():
+                    self._notify_system(text, kind=kind)
+        except Exception:
+            pass
 
 
 _SPEAKER = None
