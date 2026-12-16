@@ -237,6 +237,7 @@ pub fn handle_request(state: &mut EngineState, request: Request) -> Response {
             Some(id) => stop_model(state, request.id, &id),
             None => engine_error(request.id, "stop_model requires model_id"),
         },
+        "stop_all" => stop_all_models(state, request.id),
         "refresh_model_health" => {
             refresh_model_health(state);
             Response {
@@ -377,6 +378,89 @@ fn log_tail(model_id: &str) -> String {
             .take(900)
             .collect()
     }
+}
+
+#[cfg(windows)]
+fn process_matches_image(pid: u32, expected_name: &str) -> bool {
+    Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let line = text.lines().next().unwrap_or("").trim();
+            if line.is_empty() || line.to_ascii_lowercase().contains("no tasks") {
+                return false;
+            }
+            let image = line.split(',').next().unwrap_or("").trim_matches('"');
+            !expected_name.is_empty() && image.eq_ignore_ascii_case(expected_name)
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn process_matches_image(_pid: u32, _expected_name: &str) -> bool {
+    false
+}
+
+/// Stop exactly one Talven-owned PID after checking its executable name.
+///
+/// The graceful request is a plain `taskkill /PID` (no `/F`).  Only when the
+/// process refuses to close and still matches the expected image do we use
+/// `/T /F` on that exact PID.  A recycled PID that belongs to another program
+/// is never terminated.
+fn stop_owned_pid(pid: u32, expected_name: &str) -> Result<(), String> {
+    if !process_running(pid) {
+        return Ok(());
+    }
+    if !expected_name.is_empty() && !process_matches_image(pid, expected_name) {
+        return Err(format!(
+            "Refusing to stop PID {pid}: it no longer matches Talven's {expected_name} process."
+        ));
+    }
+    let _ = Command::new("taskkill")
+        .args(["/PID", &pid.to_string()])
+        .output();
+    let graceful_deadline = std::time::Instant::now() + Duration::from_millis(1200);
+    while std::time::Instant::now() < graceful_deadline {
+        if !process_running(pid) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    if !expected_name.is_empty() && !process_matches_image(pid, expected_name) {
+        if !process_running(pid) {
+            return Ok(());
+        }
+        return Err(format!(
+            "Refusing to force-stop PID {pid}: its executable changed before termination."
+        ));
+    }
+    let output = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .output()
+        .map_err(|error| format!("Talven could not run the stop command for PID {pid}: {error}"))?;
+    let force_deadline = std::time::Instant::now() + Duration::from_millis(2000);
+    while std::time::Instant::now() < force_deadline {
+        if !process_running(pid) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    if process_running(pid) {
+        return Err(format!(
+            "Windows did not stop Talven's owned PID {pid}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    if !output.status.success() && process_running(pid) {
+        return Err(format!(
+            "Windows refused to stop PID {pid}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -584,30 +668,7 @@ fn stop_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> Re
         return engine_error(id, "Unknown Talven model role");
     };
     if let Some(pid) = state.models[index].pid {
-        let result = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .output();
-        let stop_error = match result {
-            Err(error) => Some(format!(
-                "Talven could not run the stop command for PID {pid}: {error}"
-            )),
-            Ok(output) if !output.status.success() && process_running(pid) => Some(format!(
-                "Windows refused to stop PID {pid}: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )),
-            Ok(output)
-                if !output.status.success()
-                    && !String::from_utf8_lossy(&output.stderr)
-                        .to_ascii_lowercase()
-                        .contains("not found") =>
-            {
-                // Non-zero exit but the process is already gone: that is a
-                // successful stop, not a failure.
-                None
-            }
-            Ok(_) => None,
-        };
-        if let Some(error) = stop_error {
+        if let Err(error) = stop_owned_pid(pid, "llama-server.exe") {
             // Tell the truth: the process may still be running, so the model
             // stays in its previous state instead of claiming "stopped".
             state.models[index].detail = error.clone();
@@ -630,6 +691,53 @@ fn stop_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> Re
         event: "model_stopped",
         state: Some(state.clone()),
         error: None,
+    }
+}
+
+/// Stop every local model process Talven started (used during app exit).
+fn stop_all_models(state: &mut EngineState, id: Option<String>) -> Response {
+    let mut failures: Vec<String> = Vec::new();
+    for index in 0..state.models.len() {
+        if let Some(pid) = state.models[index].pid {
+            match stop_owned_pid(pid, "llama-server.exe") {
+                Ok(()) => {
+                    state.models[index].pid = None;
+                    state.models[index].state = ModelState::Stopped;
+                    state.models[index].detail =
+                        "Stopped by Talven during exit; model files remain available.".to_owned();
+                }
+                Err(error) => {
+                    state.models[index].detail = error.clone();
+                    failures.push(format!("{}: {error}", state.models[index].id));
+                }
+            }
+        } else if matches!(
+            state.models[index].state,
+            ModelState::Loading | ModelState::Ready
+        ) {
+            state.models[index].state = ModelState::Stopped;
+            state.models[index].detail = "Marked stopped during Talven exit.".to_owned();
+        }
+    }
+    if failures.is_empty() {
+        Response {
+            id,
+            ok: true,
+            event: "models_stopped",
+            state: Some(state.clone()),
+            error: None,
+        }
+    } else {
+        Response {
+            id,
+            ok: false,
+            event: "engine_error",
+            state: Some(state.clone()),
+            error: Some(format!(
+                "Some Talven-owned model processes could not be stopped: {}",
+                failures.join("; ")
+            )),
+        }
     }
 }
 
@@ -781,5 +889,48 @@ mod tests {
         });
         assert!(!endpoint_ready(&format!("http://{address}")));
         server.join().expect("server");
+    }
+
+    #[test]
+    fn stop_all_reports_success_and_clears_pid_records() {
+        let mut state = EngineState::default();
+        state.models[0].pid = None;
+        state.models[0].state = ModelState::Loading;
+        let response = handle_request(
+            &mut state,
+            Request {
+                id: Some("exit".to_owned()),
+                action: "stop_all".to_owned(),
+                models: None,
+                model_id: None,
+            },
+        );
+        assert!(response.ok);
+        assert_eq!(response.event, "models_stopped");
+        let updated = response.state.expect("state");
+        assert!(updated.models[0].pid.is_none());
+        assert_eq!(updated.models[0].state, ModelState::Stopped);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stop_owned_pid_refuses_unrelated_image_and_stops_exact_owned_process() {
+        use std::process::Stdio;
+        let mut child = Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .expect("spawn ping");
+        let pid = child.id();
+        // Wrong expected image: refuse and leave the process running.
+        let refused = stop_owned_pid(pid, "llama-server.exe");
+        assert!(refused.is_err(), "must refuse a mismatched image");
+        assert!(process_running(pid), "unrelated process must stay alive");
+        // Correct image: stop the exact PID Talven spawned.
+        stop_owned_pid(pid, "ping.exe").expect("stop owned ping");
+        assert!(!process_running(pid));
+        let _ = child.wait();
     }
 }

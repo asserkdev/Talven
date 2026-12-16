@@ -52,7 +52,7 @@ class TrayController(QObject):
             stop_action.triggered.connect(self.window.stop_generation)
             menu.addAction(stop_action)
             menu.addSeparator()
-            quit_action = QAction("Quit Talven", menu)
+            quit_action = QAction("Exit Talven", menu)
             quit_action.triggered.connect(self.window.quit_from_tray)
             menu.addAction(quit_action)
             tray.setContextMenu(menu)

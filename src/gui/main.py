@@ -1437,6 +1437,18 @@ class SettingsDialog(QDialog):
         tray_note.setObjectName("Muted"); tray_note.setWordWrap(True)
         cf.addRow("Keep running when closed", self.close_to_tray); cf.addRow("", tray_note)
 
+        self.keep_engine_running = QCheckBox()
+        self.keep_engine_running.setChecked(
+            bool(self.settings.get("keep_engine_running", False)))
+        engine_note = QLabel(
+            "Off by default: exiting Talven stops its local model server so no "
+            "background engine remains. When enabled, exiting leaves the local "
+            "model server running (it keeps using RAM/VRAM and its local port) "
+            "so the next launch can start faster.")
+        engine_note.setObjectName("Muted"); engine_note.setWordWrap(True)
+        cf.addRow("Keep local model engine running", self.keep_engine_running)
+        cf.addRow("", engine_note)
+
         tabs.addTab(chat, "Chat")
 
         # AI
@@ -1797,6 +1809,7 @@ class SettingsDialog(QDialog):
             "notify_background": self.notify_background.isChecked(),
             "notify_system": self.notify_system.isChecked(),
             "close_to_tray": self.close_to_tray.isChecked(),
+            "keep_engine_running": self.keep_engine_running.isChecked(),
             "quick_prompt_shortcut": self.quick_prompt_shortcut.text().strip() or "Ctrl+Alt+Space",
             "auto_read": self.auto_read.isChecked(),
             "temperature": self.temperature.value(),
@@ -1937,6 +1950,9 @@ class TalvenWindow(QMainWindow):
                 "temperature": 0.2,
                 "chatbot_mode": False,
                 "enter_to_send": True,
+                "close_to_tray": False,
+                "tray_enabled": False,
+                "keep_engine_running": False,
             },
         )
         # Regenerate a missing settings file (e.g. after "remove all data")
@@ -1970,6 +1986,7 @@ class TalvenWindow(QMainWindow):
                 "confirm_bulk_delete": True,
                 "toast_seconds": 4, "notify_background": True,
                 "close_to_tray": False, "tray_enabled": False,
+                "keep_engine_running": False,
                 "quick_prompt_shortcut": "Ctrl+Alt+Space",
                 "default_image_preset": "icon", "recall_limit": 10,
                 "max_tree_depth": 4, "max_bg_jobs": 5, "debug": False,
@@ -2055,6 +2072,21 @@ class TalvenWindow(QMainWindow):
         self._hotkey = None
         self.quick_popup = None
         self._quitting = False
+        self._exit_decision = None
+        self._exit_finalized = False
+        self._exit_report = {}
+        self._waiting_for_exit = False
+        self._exit_wait_started = 0.0
+        self._exit_wait_timer = None
+        self._saved_drafts = {}
+        try:
+            from src.core.lifecycle import LifecycleManager
+            self.lifecycle = LifecycleManager(DATA)
+            self.lifecycle.acquire_lock()
+            drafts = read_json(DATA / "drafts.json", {})
+            self._saved_drafts = drafts if isinstance(drafts, dict) else {}
+        except Exception:
+            self.lifecycle = None
         try:
             from src.gui.tray import TrayController
 
@@ -2186,27 +2218,221 @@ class TalvenWindow(QMainWindow):
         self._server_retries = 0
         self.start_ai()
 
-    def closeEvent(self, event):
-        """Mark a clean shutdown and persist everything, so the next
-        launch can tell a restart from a crash."""
-        if (not getattr(self, "_quitting", False)
-                and getattr(self, "tray", None) is not None
-                and self.tray.available
-                and bool(self.settings.get("close_to_tray", False))):
-            # Keep runs alive in the notification area instead of quitting.
+    EXIT_WAIT_LIMIT_S = 120.0
+
+    def _active_exit_work(self):
+        """Return labels for live chat runs, model downloads, or server starts."""
+        labels = []
+        for cid, worker in list(getattr(self, "workers", {}).items()):
             try:
-                event.ignore()
-                self.hide()
-                self.tray.notify(
-                    "Talven is still running. Use the tray icon or the quick-prompt "
-                    "shortcut to bring it back.", title="Talven")
-                return
+                if worker is not None and worker.isRunning():
+                    labels.append(f"chat run ({cid})")
             except Exception:
                 pass
+        for attr in ("_model_download_worker", "server_worker"):
+            worker = getattr(self, attr, None)
+            try:
+                if worker is not None and worker.isRunning():
+                    labels.append(attr.lstrip("_").replace("_", " "))
+            except Exception:
+                pass
+        return labels
+
+    @staticmethod
+    def _stop_worker_bounded(worker, timeout_ms=3500):
+        """Request stop/cancel and wait a bounded time for one worker."""
+        if worker is None:
+            return True
+        try:
+            running = worker.isRunning()
+        except Exception:
+            running = False
+        if not running:
+            return True
+        for method_name in ("cancel", "request_stop"):
+            method = getattr(worker, method_name, None)
+            if callable(method):
+                try:
+                    method()
+                except Exception:
+                    pass
+        try:
+            if hasattr(worker, "wait"):
+                worker.wait(int(timeout_ms))
+        except Exception:
+            pass
+        try:
+            return not worker.isRunning()
+        except Exception:
+            return True
+
+    def _ask_exit_decision(self, active):
+        """Active work exists: let the user wait, stop, checkpoint, or cancel."""
+        from PyQt6.QtWidgets import QMessageBox
+        box = QMessageBox(self)
+        box.setWindowTitle("Talven is still working")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText("Talven still has active work: " + ", ".join(active[:4]))
+        box.setInformativeText(
+            "Choose how to exit. Active work is never discarded silently.")
+        wait_btn = box.addButton("Wait for completion",
+                                 QMessageBox.ButtonRole.AcceptRole)
+        stop_btn = box.addButton("Stop now",
+                                 QMessageBox.ButtonRole.DestructiveRole)
+        checkpoint_btn = box.addButton("Checkpoint && Exit",
+                                       QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(wait_btn)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is wait_btn:
+            return "wait"
+        if clicked is stop_btn:
+            return "stop"
+        if clicked is checkpoint_btn:
+            return "checkpoint"
+        return "cancel"
+
+    def _checkpoint_exit_work(self):
+        """Save resumable partial state for every live run before stopping it."""
+        saved = []
+        try:
+            from src.core.task_checkpoint import TaskCheckpointStore
+            checkpoints = TaskCheckpointStore()
+        except Exception:
+            checkpoints = None
+        for cid, worker in list(getattr(self, "workers", {}).items()):
+            try:
+                if worker is None or not worker.isRunning():
+                    continue
+            except Exception:
+                continue
+            conversation = next(
+                (c for c in self.conversations if c.get("id") == cid), None)
+            partial = str(getattr(worker, "_streamed_text", "") or "")
+            title = "Interrupted chat run"
+            try:
+                messages = (conversation or {}).get("messages", [])
+                for message in reversed(messages):
+                    if message.get("role") == "user":
+                        title = str(message.get("content", ""))[:80] or title
+                        break
+            except Exception:
+                pass
+            if partial and conversation is not None:
+                try:
+                    last = conversation.get("messages", [])[-1] if conversation.get("messages") else {}
+                    if not (last.get("role") == "assistant"
+                            and last.get("content") == partial):
+                        conversation.setdefault("messages", []).append({
+                            "role": "assistant",
+                            "content": partial,
+                            "timestamp": time.time(),
+                            "interrupted": True,
+                            "checkpointed_at_exit": True,
+                        })
+                        conversation["updated"] = time.time()
+                except Exception:
+                    pass
+            checkpoint_id = ""
+            try:
+                if checkpoints is not None:
+                    item = checkpoints.start(
+                        title=title, project_path=str(self.project_path),
+                        conversation_id=cid)
+                    checkpoints.update(
+                        item["id"], status="active",
+                        next_step="Resume from the partial response saved on exit.",
+                        changed_files=[], error="")
+                    checkpoint_id = item["id"]
+            except Exception:
+                pass
+            saved.append({"conversation_id": cid, "checkpoint_id": checkpoint_id,
+                          "partial": partial[:4000]})
+        for cid, worker in list(getattr(self, "workers", {}).items()):
+            if not worker or not getattr(worker, "isRunning", lambda: False)():
+                continue
+            partial = str(getattr(worker, "_streamed_text", "") or "")
+            try:
+                from src.core.session_state import SessionState
+                state = SessionState.for_conversation(str(cid))
+                if partial:
+                    state.set_partial(partial, autosave=True)
+                else:
+                    state.add_event("Checkpointed while active at Talven exit.",
+                                    phase="exit_checkpoint", autosave=True)
+                state.save()
+            except Exception:
+                pass
+        try:
+            import json as _json
+            (DATA / "active_work.json").write_text(
+                _json.dumps({"saved_at": time.time(), "items": saved}, indent=2),
+                encoding="utf-8")
+        except Exception:
+            pass
+        return saved
+
+    def _shutdown_owned_models(self):
+        """Stop every local model process Talven's engine owns."""
+        if bool(self.settings.get("keep_engine_running", False)):
+            return {"ok": True, "kept": True,
+                    "note": "keep_engine_running is enabled; model server left running."}
+        try:
+            if self.lifecycle is not None:
+                try:
+                    if Path(self.lifecycle.data_dir).resolve() != (ROOT / "data").resolve():
+                        return {"ok": True, "skipped": "isolated data directory"}
+                except Exception:
+                    pass
+            from src.core.talven_engine import TalvenEngineClient
+            engine = TalvenEngineClient()
+            if not engine.available:
+                return {"ok": True, "skipped": "engine binary unavailable"}
+            status = engine.status(timeout=4) or {}
+            state = status.get("state") if isinstance(status, dict) else {}
+            server_exe = ROOT / "runtime" / "llama" / "llama-server.exe"
+            for model in (state or {}).get("models", []) or []:
+                try:
+                    pid = int(model.get("pid") or 0)
+                except (TypeError, ValueError):
+                    pid = 0
+                if pid > 0 and self.lifecycle is not None:
+                    try:
+                        self.lifecycle.register_process(
+                            pid, kind="model", executable=str(server_exe),
+                            name="llama-server.exe")
+                    except Exception:
+                        pass
+            result = engine.stop_all(timeout=12)
+            return result if isinstance(result, dict) else {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def _finalize_exit(self, choice="stop"):
+        """Bounded full exit: save state, stop workers, engine, and owned processes."""
+        if getattr(self, "_exit_finalized", False):
+            return getattr(self, "_exit_report", {})
+        self._exit_finalized = True
         self._quitting = True
+        started = time.monotonic()
+        report = {"choice": choice, "started_at": time.time()}
+        for timer_name in ("_heartbeat", "_elapsed_timer", "_exit_wait_timer"):
+            timer = getattr(self, timer_name, None)
+            if timer is not None:
+                try:
+                    timer.stop()
+                except Exception:
+                    pass
+        self._waiting_for_exit = False
         try:
             if self._hotkey is not None:
                 self._hotkey.unregister()
+        except Exception:
+            pass
+        try:
+            if getattr(self, "quick_popup", None) is not None:
+                self.quick_popup.hide()
         except Exception:
             pass
         try:
@@ -2214,19 +2440,46 @@ class TalvenWindow(QMainWindow):
                 self.tray.icon.hide()
         except Exception:
             pass
-        # Stop live runs first: destroying a running QThread aborts the
-        # process ("QThread: Destroyed while thread is still running").
+
+        if choice == "checkpoint":
+            try:
+                report["checkpointed"] = self._checkpoint_exit_work()
+            except Exception as exc:
+                report["checkpoint_error"] = str(exc)
+
+        workers = []
+        seen = set()
+        for worker in (list(getattr(self, "workers", {}).values())
+                       + [getattr(self, "_model_download_worker", None),
+                          getattr(self, "server_worker", None)]):
+            if worker is None or id(worker) in seen:
+                continue
+            seen.add(id(worker))
+            workers.append(worker)
+        stopped, unresolved = [], []
+        for worker in workers:
+            try:
+                if not worker.isRunning():
+                    continue
+            except Exception:
+                continue
+            ok = self._stop_worker_bounded(worker, 3500)
+            (stopped if ok else unresolved).append(type(worker).__name__)
+        report["workers_stopped"] = stopped
+        report["workers_unresolved"] = unresolved
+
+        # Persist conversations, memory, and any composer draft.
         try:
-            for worker in list(getattr(self, "workers", {}).values()):
-                try:
-                    worker.request_stop()
-                except Exception:
-                    pass
-            for worker in list(getattr(self, "workers", {}).values()):
-                try:
-                    worker.wait(2000)
-                except Exception:
-                    pass
+            active_id = (self.active_conversation or {}).get("id", "") or "new"
+            draft = ""
+            try:
+                draft = self.input.toPlainText()
+            except Exception:
+                pass
+            drafts = dict(getattr(self, "_saved_drafts", {}) or {})
+            if draft.strip():
+                drafts[str(active_id)] = draft
+            write_json(DATA / "drafts.json", drafts)
         except Exception:
             pass
         try:
@@ -2237,17 +2490,139 @@ class TalvenWindow(QMainWindow):
             write_json(MEMORY_FILE, self.memory)
         except Exception:
             pass
+
+        report["engine"] = self._shutdown_owned_models()
+        keep = {"model"} if bool(self.settings.get("keep_engine_running", False)) else set()
+        if self.lifecycle is not None:
+            try:
+                report["lifecycle"] = self.lifecycle.shutdown(
+                    keep_kinds=keep, worker_timeout=1.0, process_grace=2.0)
+            except Exception as exc:
+                report["lifecycle_error"] = str(exc)
+        else:
+            report["lifecycle"] = {"ok": True, "skipped": True}
+        report["unresolved_workers"] = unresolved
+        report["elapsed_s"] = round(time.monotonic() - started, 3)
         try:
-            (DATA / "session.flag").write_text('{"clean_shutdown": true}',
-                                               encoding="utf-8")
+            (DATA / "session.flag").write_text(
+                json.dumps({"clean_shutdown": True,
+                            "exited_at": time.time(),
+                            "unresolved_workers": unresolved}),
+                encoding="utf-8")
         except Exception:
             pass
+        self._exit_report = report
+        return report
+
+    def _start_exit_wait(self) -> bool:
+        if getattr(self, "_waiting_for_exit", False):
+            return True
+        if not self._active_exit_work():
+            return False
+        self._waiting_for_exit = True
+        self._exit_wait_started = time.monotonic()
+        if self._exit_wait_timer is None:
+            self._exit_wait_timer = QTimer(self)
+            self._exit_wait_timer.setInterval(250)
+            self._exit_wait_timer.timeout.connect(self._poll_exit_wait)
+        self._exit_wait_timer.start()
         try:
-            if getattr(self, "_heartbeat", None) is not None:
-                self._heartbeat.stop()
+            self.show_toast(
+                "Talven will exit when the active work finishes. "
+                "Close again to choose Stop or Checkpoint.")
         except Exception:
             pass
-        super().closeEvent(event)
+        return True
+
+    def _poll_exit_wait(self):
+        if not self._active_exit_work():
+            try:
+                self._exit_wait_timer.stop()
+            except Exception:
+                pass
+            self._waiting_for_exit = False
+            self._exit_decision = None
+            self._quitting = False
+            self.close()
+            return
+        if time.monotonic() - self._exit_wait_started > self.EXIT_WAIT_LIMIT_S:
+            try:
+                self._exit_wait_timer.stop()
+            except Exception:
+                pass
+            self._waiting_for_exit = False
+            try:
+                self.show_toast(
+                    "Active work is still running after waiting. Close again to "
+                    "Stop or Checkpoint.", kind="warning")
+            except Exception:
+                pass
+
+    def closeEvent(self, event):
+        """Default close fully exits Talven; tray mode is explicit opt-in."""
+        if getattr(self, "_quitting", False):
+            self._finalize_exit(getattr(self, "_exit_decision", None) or "stop")
+            self._exit_decision = None
+        else:
+            tray_mode = (getattr(self, "tray", None) is not None
+                         and getattr(self.tray, "available", False)
+                         and bool(self.settings.get("close_to_tray", False)))
+            if tray_mode:
+                # Explicit opt-in only: minimize to the notification area.
+                try:
+                    event.ignore()
+                    self.hide()
+                    self.tray.notify(
+                        "Talven is still running. Choose Exit Talven from the "
+                        "tray menu to quit fully.", title="Talven")
+                    return
+                except Exception:
+                    pass
+            active = self._active_exit_work()
+            decision = getattr(self, "_exit_decision", None)
+            if active and decision is None:
+                if getattr(self, "_waiting_for_exit", False):
+                    try:
+                        self._exit_wait_timer.stop()
+                    except Exception:
+                        pass
+                    self._waiting_for_exit = False
+                if getattr(self, "_suppress_exit_prompt", False):
+                    decision = "stop"
+                else:
+                    decision = self._ask_exit_decision(active)
+                if decision == "cancel":
+                    event.ignore()
+                    return
+                if decision == "wait":
+                    if self._start_exit_wait():
+                        event.ignore()
+                        return
+                    decision = "stop"
+                self._exit_decision = None
+            elif decision:
+                self._exit_decision = None
+            final_choice = decision or "stop"
+            self._finalize_exit(final_choice)
+        try:
+            event.accept()
+            super().closeEvent(event)
+        except Exception:
+            pass
+
+    def _restore_draft_for_active(self):
+        """Restore a saved draft only when the composer is empty."""
+        try:
+            if self.input.toPlainText().strip():
+                return
+            drafts = getattr(self, "_saved_drafts", {}) or {}
+            key = "new" if not self.active_conversation else str(
+                self.active_conversation.get("id", "new"))
+            text = str(drafts.get(key, "") or "")
+            if text:
+                self.input.setPlainText(text)
+        except Exception:
+            pass
 
     def _startup_briefing(self) -> None:
         """Know what happened around you: unclean shutdowns, interrupted
@@ -7335,8 +7710,15 @@ class TalvenWindow(QMainWindow):
             pass
 
     def quit_from_tray(self) -> None:
-        """Quit even when close-to-tray is enabled."""
+        """Exit Talven fully even when close-to-tray is enabled."""
+        try:
+            if self._exit_wait_timer is not None:
+                self._exit_wait_timer.stop()
+        except Exception:
+            pass
+        self._waiting_for_exit = False
         self._quitting = True
+        self._exit_decision = "stop"
         try:
             if self._hotkey is not None:
                 self._hotkey.unregister()
@@ -7347,7 +7729,10 @@ class TalvenWindow(QMainWindow):
                 self.tray.icon.hide()
         except Exception:
             pass
-        self.close()
+        try:
+            self.close()
+        except Exception:
+            pass
         try:
             QApplication.quit()
         except Exception:
@@ -7837,6 +8222,8 @@ class TalvenWindow(QMainWindow):
             "messages",
             []
         )
+
+        self._restore_draft_for_active()
 
         for i, message in enumerate(messages):
             show_time = bool(self.settings.get("show_timestamps", False))
@@ -10678,6 +11065,22 @@ def run():
         return 0
 
     _install_crash_guard()
+
+    # Recover only Talven-owned leftovers from a crashed previous session
+    # (verified by executable path and creation time) before the UI starts.
+    try:
+        from src.core.lifecycle import LifecycleManager
+        recover = LifecycleManager(DATA).recover_stale()
+        if (recover.get("recovered") or recover.get("engine_orphans")
+                or recover.get("stale_locks")):
+            try:
+                with open(DATA / "lifecycle.log", "a", encoding="utf-8") as fh:
+                    fh.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] startup recovery: "
+                             f"{json.dumps(recover)}\n")
+            except Exception:
+                pass
+    except Exception:
+        pass
 
     app = QApplication(sys.argv)
     app.setApplicationName("Talven")

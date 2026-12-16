@@ -147,3 +147,7 @@ class TalvenEngineClient:
 
     def refresh_model_health(self, timeout: int = 4) -> Dict[str, Any]:
         return self.request({"id": "desktop", "action": "refresh_model_health"}, timeout)
+
+    def stop_all(self, timeout: int = 8) -> Dict[str, Any]:
+        """Stop every local model process Talven owns (used on full exit)."""
+        return self.request({"id": "desktop", "action": "stop_all"}, timeout)

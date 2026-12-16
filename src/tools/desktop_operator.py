@@ -29,6 +29,48 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+# Browser sessions Talven launched itself (unique temp profiles).  Every one
+# is registered with the lifecycle manager so full exit closes the exact
+# owned browser process tree and removes its temporary profile.
+_ACTIVE_BROWSER_SESSIONS: List[Dict[str, Any]] = []
+
+
+def _forget_browser_session(record: Dict[str, Any]) -> None:
+    try:
+        _ACTIVE_BROWSER_SESSIONS.remove(record)
+    except ValueError:
+        pass
+
+
+def close_all_browsers(lifecycle: Any = None) -> List[Dict[str, Any]]:
+    """Close every browser automation session Talven launched."""
+    results: List[Dict[str, Any]] = []
+    for record in list(_ACTIVE_BROWSER_SESSIONS):
+        pid = int(record.get("pid") or 0)
+        if pid <= 0:
+            _forget_browser_session(record)
+            continue
+        outcome: Dict[str, Any] = {"ok": True, "pid": pid, "status": "closed"}
+        if lifecycle is not None:
+            outcome = lifecycle.stop_process(record, grace=1.0)
+        else:
+            try:
+                from src.core.lifecycle import get_lifecycle
+                outcome = get_lifecycle().stop_process(record, grace=1.0)
+            except Exception as exc:
+                outcome = {"ok": False, "pid": pid, "error": str(exc)}
+        _forget_browser_session(record)
+        profile = str(record.get("metadata", {}).get("profile_dir") or "")
+        if profile:
+            try:
+                import shutil as _shutil
+                if "talven_cdp_" in Path(profile).name:
+                    _shutil.rmtree(profile, ignore_errors=True)
+            except Exception:
+                pass
+        results.append(outcome)
+    return results
+
 
 class DesktopOperatorTool:
     BLOCKED_WORDS = ("powershell", "command prompt", "windows terminal", "cmd.exe",
@@ -48,6 +90,7 @@ class DesktopOperatorTool:
         "browser_launch", "browser_navigate", "browser_title", "browser_evaluate",
         "browser_click", "browser_type", "browser_screenshot", "browser_back",
         "browser_forward", "browser_reload", "browser_tabs", "browser_close_tab",
+        "browser_close",
     }
     KEY_CODES = {
         "enter": 0x0D, "tab": 0x09, "escape": 0x1B, "esc": 0x1B, "space": 0x20,
@@ -522,7 +565,7 @@ class DesktopOperatorTool:
         if url:
             command.append(url)
         try:
-            subprocess.Popen(
+            proc = subprocess.Popen(
                 command,
                 creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0,
             )
@@ -534,18 +577,70 @@ class DesktopOperatorTool:
             try:
                 response = requests.get(f"{base}/json/version", timeout=2)
                 if response.ok:
-                    self._browser = {"port": port, "cdp": _CDP(port), "user_data_dir": user_data}
+                    record = {
+                        "pid": proc.pid,
+                        "kind": "browser",
+                        "name": os.path.basename(exe),
+                        "executable": exe,
+                        "metadata": {"profile_dir": user_data},
+                    }
+                    try:
+                        from src.core.lifecycle import get_lifecycle
+                        get_lifecycle().register_process(
+                            proc.pid, kind="browser", executable=exe,
+                            name=os.path.basename(exe), popen=proc,
+                            metadata={"profile_dir": user_data},
+                        )
+                    except Exception:
+                        pass
+                    _ACTIVE_BROWSER_SESSIONS.append(record)
+                    self._browser = {"port": port, "cdp": _CDP(port), "user_data_dir": user_data,
+                                     "process": proc, "pid": proc.pid,
+                                     "executable": exe, "name": os.path.basename(exe)}
                     self._prune_stale_profiles()
                     return {"success": True, "port": port, "message": f"{browser} launched with DevTools on port {port}."}
             except requests.RequestException:
                 time.sleep(0.4)
         # Launch failed: do not leak the profile dir (or a stray browser).
         try:
+            if proc.poll() is None:
+                proc.kill()
+        except Exception:
+            pass
+        try:
             import shutil as _shutil
             _shutil.rmtree(user_data, ignore_errors=True)
         except Exception:
             pass
         return {"success": False, "error": f"{browser} did not open a DevTools port on {port}."}
+
+    def close_browser(self) -> Dict[str, Any]:
+        """Close the browser session this operator launched (exact PID)."""
+        info = self._browser or {}
+        self._browser = {}
+        pid = int(info.get("pid") or 0)
+        if pid <= 0:
+            return {"success": True, "closed": False}
+        try:
+            from src.core.lifecycle import get_lifecycle
+            from src.core.lifecycle import LifecycleManager
+            record = {
+                "pid": pid, "kind": "browser", "name": info.get("name", "browser"),
+                "executable": info.get("executable", ""),
+                "metadata": {"profile_dir": info.get("user_data_dir", "")},
+            }
+            outcome = get_lifecycle().stop_process(record, grace=1.0)
+            for active in list(_ACTIVE_BROWSER_SESSIONS):
+                if int(active.get("pid") or 0) == pid:
+                    _forget_browser_session(active)
+            profile = str(info.get("user_data_dir") or "")
+            if profile:
+                import shutil as _shutil
+                if "talven_cdp_" in Path(profile).name:
+                    _shutil.rmtree(profile, ignore_errors=True)
+            return {"success": bool(outcome.get("ok")), "result": outcome}
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
 
     @staticmethod
     def _prune_stale_profiles() -> None:
@@ -638,6 +733,8 @@ class DesktopOperatorTool:
                 str(inputs.get("url", "")),
                 int(inputs.get("port", 9222)),
             )
+        if action == "browser_close":
+            return self.close_browser()
         if action.startswith("browser_"):
             cdp = self._cdp()
             if cdp is None:
