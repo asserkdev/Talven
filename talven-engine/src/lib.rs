@@ -267,11 +267,59 @@ fn engine_error(id: Option<String>, message: impl Into<String>) -> Response {
     }
 }
 
+/// Perform a bounded local HTTP/1.0 GET and return (status code, body).
+///
+/// Reads at most 16 KiB, which is enough for llama.cpp's health/status JSON
+/// while keeping a misbehaving local server from blocking the engine.
+fn http_get(address: &str, path: &str) -> Option<(u16, String)> {
+    use std::net::ToSocketAddrs;
+    let timeout = Duration::from_millis(900);
+    let socket = address.to_socket_addrs().ok()?.next()?;
+    let mut stream = TcpStream::connect_timeout(&socket, timeout).ok()?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let request = format!(
+        "GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = Vec::new();
+    let mut buffer = [0_u8; 1024];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                response.extend_from_slice(&buffer[..read]);
+                if response.len() >= 16 * 1024 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = stream.shutdown(Shutdown::Both);
+    if response.is_empty() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&response);
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text.as_ref(), ""));
+    let status_line = head.lines().next().unwrap_or("");
+    let mut parts = status_line.split_whitespace();
+    let protocol = parts.next().unwrap_or("");
+    let code_text = parts.next().unwrap_or("");
+    if !protocol.starts_with("HTTP/") || code_text.len() != 3 {
+        return None;
+    }
+    let code = code_text.parse::<u16>().ok()?;
+    Some((code, body.to_owned()))
+}
+
 /// Returns whether a local llama-compatible endpoint is actually serving.
 ///
 /// A TCP connect alone is not readiness: a port can be open while the model is
 /// still loading, and llama.cpp answers `/health` with 503 until weights are
-/// resident.  This reads the HTTP status line and only accepts 2xx.
+/// resident.  Readiness validates both the `/health` response body and the
+/// `/v1/models` model list.  The install pipeline additionally runs a bounded
+/// smoke-test completion before activating a freshly installed model.
 fn endpoint_ready(endpoint: &str) -> bool {
     let address = endpoint
         .strip_prefix("http://")
@@ -281,29 +329,24 @@ fn endpoint_ready(endpoint: &str) -> bool {
     let Some(address) = address else {
         return false;
     };
-    let timeout = Duration::from_millis(600);
-    match address
-        .parse()
-        .ok()
-        .and_then(|address| TcpStream::connect_timeout(&address, timeout).ok())
-    {
-        Some(mut stream) => {
-            let _ = stream.set_read_timeout(Some(timeout));
-            let _ = stream.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n");
-            let mut response = [0_u8; 128];
-            let read = stream.read(&mut response).unwrap_or(0);
-            let _ = stream.shutdown(Shutdown::Both);
-            if read == 0 {
-                return false;
-            }
-            let status_line = String::from_utf8_lossy(&response[..read]);
-            let mut parts = status_line.lines().next().unwrap_or("").split_whitespace();
-            let protocol = parts.next().unwrap_or("");
-            let code = parts.next().unwrap_or("");
-            protocol.starts_with("HTTP/") && code.len() == 3 && code.starts_with('2')
-        }
-        None => false,
+    let Some((health_code, health_body)) = http_get(address, "/health") else {
+        return false;
+    };
+    if health_code != 200 {
+        return false;
     }
+    let health_lower = health_body.to_lowercase();
+    if !(health_lower.contains("\"ok\"")
+        || health_lower.contains("\"ready\"")
+        || health_lower.contains("healthy")
+        || health_lower.trim() == "ok")
+    {
+        return false;
+    }
+    let Some((models_code, models_body)) = http_get(address, "/v1/models") else {
+        return false;
+    };
+    models_code == 200 && (models_body.contains("\"data\"") || models_body.contains("\"models\""))
 }
 
 fn model_log_path(model_id: &str) -> std::path::PathBuf {
@@ -682,5 +725,61 @@ mod tests {
         assert_eq!(loaded.models[0].label, "Qwen2.5-Coder 7B");
         assert_eq!(loaded.models[0].estimated_ram_mib, 7_500);
         let _ = fs::remove_file(path);
+    }
+    #[test]
+    fn endpoint_readiness_requires_health_body_and_model_list() {
+        use std::net::TcpListener;
+        use std::thread;
+
+        fn serve_once(listener: &TcpListener, response: &'static str) {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = [0_u8; 512];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(response.as_bytes());
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = format!("127.0.0.1:{}", listener.local_addr().expect("addr").port());
+        let server = thread::spawn(move || {
+            serve_once(
+                &listener,
+                "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"ok\"}",
+            );
+            serve_once(
+                &listener,
+                "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"data\":[{\"id\":\"m\"}]}",
+            );
+        });
+        assert!(endpoint_ready(&format!("http://{address}")));
+        server.join().expect("server");
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind bad");
+        let address = format!("127.0.0.1:{}", listener.local_addr().expect("addr").port());
+        let server = thread::spawn(move || {
+            serve_once(
+                &listener,
+                "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"loading model\"}",
+            );
+        });
+        assert!(!endpoint_ready(&format!("http://{address}")));
+        server.join().expect("server");
+    }
+
+    #[test]
+    fn endpoint_readiness_rejects_503_health() {
+        use std::net::TcpListener;
+        use std::thread;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = format!("127.0.0.1:{}", listener.local_addr().expect("addr").port());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = [0_u8; 512];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(
+                b"HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\n\r\n{\"error\":{\"message\":\"loading\"}}",
+            );
+        });
+        assert!(!endpoint_ready(&format!("http://{address}")));
+        server.join().expect("server");
     }
 }

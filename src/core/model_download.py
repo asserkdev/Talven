@@ -128,11 +128,15 @@ def build_plan(
         except (TypeError, ValueError):
             size_value = None
         digest = item.get("sha256") or (item.get("lfs") or {}).get("sha256")
+        supplied_url = str(item.get("url") or "").strip()
+        # Provider adapters may supply an explicit verified URL.  Otherwise use
+        # the Hugging Face repository resolver.
+        source_url = supplied_url or download_url(model_id, path)
         plan.files.append(DownloadFile(
             path=path,
             size=size_value,
             sha256=str(digest) if digest else None,
-            url=download_url(model_id, path),
+            url=source_url,
             local_path=str((destination / path).resolve()),
         ))
         if size_value:
@@ -277,22 +281,34 @@ def download_model(
     progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel: Optional[threading.Event] = None,
     catalog: Optional[ModelCatalog] = None,
+    files: Optional[Iterable[Dict[str, Any]]] = None,
+    provider: str = "",
 ) -> Dict[str, Any]:
-    """Download every GGUF file (including shards) for one repository."""
+    """Download the selected GGUF files (including shards) for one model.
+
+    ``files`` lets the installer download exactly the quantisation chosen by the
+    fit preflight instead of every quantisation in a repository.
+    """
     model_id = str(model_id or "").strip()
     if not model_id:
         return {"success": False, "error_code": "invalid_input", "error": "A model id is required."}
     catalog = catalog or ModelCatalog()
-    try:
-        details = catalog.details(model_id, token=token)
-    except CatalogError as exc:
-        return {"success": False, "error_code": exc.code, "error": exc.message}
-
-    model = details.get("model", {}) if isinstance(details, dict) else {}
-    files = model.get("gguf_files") or [
-        item for item in (model.get("files") or []) if str(item.get("path", "")).lower().endswith(".gguf")
-    ]
-    plan = build_plan(model_id, files, base=base)
+    if files is None:
+        try:
+            details = catalog.details(model_id, token=token, provider=provider)
+        except TypeError:
+            try:
+                details = catalog.details(model_id, token=token)
+            except CatalogError as exc:
+                return {"success": False, "error_code": exc.code, "error": exc.message}
+        except CatalogError as exc:
+            return {"success": False, "error_code": exc.code, "error": exc.message}
+        model = details.get("model", {}) if isinstance(details, dict) else {}
+        files = model.get("gguf_files") or [
+            item for item in (model.get("files") or [])
+            if str(item.get("path", "")).lower().endswith(".gguf")
+        ]
+    plan = build_plan(model_id, files or [], base=base)
     if not plan.files:
         return {"success": False, "error_code": "no_gguf", "error": plan.note or "No GGUF files.",
                 "plan": plan.to_dict()}

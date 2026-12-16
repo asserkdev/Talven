@@ -496,13 +496,14 @@ class ModelLibraryWorker(QThread):
 
     def __init__(self, query: str, *, gguf_only: bool = True,
                  uncensored_only: bool = False, page: int = 1,
-                 category: str = "all") -> None:
+                 category: str = "all", provider: str = "all") -> None:
         super().__init__()
         self.query = query
         self.gguf_only = gguf_only
         self.uncensored_only = uncensored_only
         self.page = page
         self.category = category
+        self.provider = provider
 
     def run(self) -> None:
         try:
@@ -514,6 +515,7 @@ class ModelLibraryWorker(QThread):
                 gguf_only=self.gguf_only,
                 uncensored_only=self.uncensored_only,
                 category=self.category,
+                provider=self.provider,
             )
             self.results.emit(payload)
         except Exception as exc:
@@ -557,11 +559,13 @@ class ModelInstallWorker(QThread):
     progress = pyqtSignal(object)
     completed = pyqtSignal(object)
 
-    def __init__(self, model_id: str, *, role: str = "coding", token: str = "") -> None:
+    def __init__(self, model_id: str, *, role: str = "coding", token: str = "",
+                 provider: str = "") -> None:
         super().__init__()
         self.model_id = model_id
         self.role = role
         self.token = token
+        self.provider = provider
         self._cancel = threading.Event()
 
     def cancel(self) -> None:
@@ -571,17 +575,35 @@ class ModelInstallWorker(QThread):
         try:
             from src.core.model_install import install_and_use
 
-            result = install_and_use(
-                self.model_id,
-                role=self.role,
-                token=self.token,
-                progress=self.progress.emit,
-                cancel=self._cancel,
-                ready_timeout=20.0,
-            )
+            kwargs = {
+                "role": self.role,
+                "token": self.token,
+                "progress": self.progress.emit,
+                "cancel": self._cancel,
+                "ready_timeout": 180.0,
+            }
+            if self.provider:
+                kwargs["provider"] = self.provider
+            result = install_and_use(self.model_id, **kwargs)
             self.completed.emit(result)
         except Exception as exc:
             self.completed.emit({"success": False, "stage": "internal", "error": str(exc)})
+
+
+class ModelReconnectWorker(QThread):
+    """Validate the saved model selection and reconnect off the UI thread."""
+
+    completed = pyqtSignal(object)
+
+    def run(self) -> None:
+        try:
+            from src.core.model_install import reconnect_selection
+
+            result = reconnect_selection(ready_timeout=60.0)
+            self.completed.emit(result)
+        except Exception as exc:
+            self.completed.emit({"success": False, "reconnected": False,
+                                 "error": str(exc)})
 
 
 class EvaluationWorker(QThread):
@@ -1754,7 +1776,7 @@ class TalvenWindow(QMainWindow):
                 "notify_sound": True, "notify_system": True,
                 "confirm_bulk_delete": True,
                 "toast_seconds": 4, "notify_background": True,
-                "close_to_tray": False, "tray_enabled": True,
+                "close_to_tray": False, "tray_enabled": False,
                 "quick_prompt_shortcut": "Ctrl+Alt+Space",
                 "default_image_preset": "icon", "recall_limit": 10,
                 "max_tree_depth": 4, "max_bg_jobs": 5, "debug": False,
@@ -1843,7 +1865,8 @@ class TalvenWindow(QMainWindow):
         try:
             from src.gui.tray import TrayController
 
-            if self.settings.get("tray_enabled", True):
+            if (self.settings.get("close_to_tray", False)
+                    or self.settings.get("tray_enabled", False)):
                 self.tray = TrayController(self)
                 if not self.tray.setup(self.windowIcon()):
                     self.tray = None
@@ -1896,6 +1919,7 @@ class TalvenWindow(QMainWindow):
         # Normal desktop launches retain automatic Coding-role startup.
         if os.environ.get("QT_QPA_PLATFORM", "").casefold() != "offscreen":
             QTimer.singleShot(200, self.start_ai)
+            QTimer.singleShot(1_500, self.reconnect_saved_model)
 
     def _try_cloud_fallback(self) -> bool:
         """Complete the Cloud Fallback feature: when the local server is
@@ -5980,6 +6004,99 @@ class TalvenWindow(QMainWindow):
             unavailable.setObjectName("Muted")
             self.models_layout.addWidget(unavailable)
 
+        # Saved active selection + verification state.  Restart reconnects to
+        # this exact model or reports what is wrong; it never silently swaps in
+        # a different model.
+        try:
+            from src.core.model_install import (
+                library_usage, read_selection, remove_model, verify_installed_model,
+            )
+            saved_selection = read_selection()
+            if isinstance(saved_selection, dict) and saved_selection.get("model_id"):
+                verification = verify_installed_model(saved_selection)
+                active_card = QFrame(); active_card.setObjectName("InfoCard")
+                active_layout = QVBoxLayout(active_card)
+                active_layout.setContentsMargins(14, 12, 14, 12)
+                active_layout.setSpacing(6)
+                header = QHBoxLayout()
+                active_title = QLabel("Active model selection")
+                active_title.setObjectName("CardTitle")
+                header.addWidget(active_title, 1)
+                ok = bool(verification.get("ok"))
+                badge = QLabel("VERIFIED" if ok else "NEEDS ATTENTION")
+                badge.setStyleSheet(
+                    "color: #2ecc8a;" if ok else "color: #e8a33d;")
+                header.addWidget(badge)
+                active_layout.addLayout(header)
+                smoke = saved_selection.get("smoke_test") if isinstance(saved_selection.get("smoke_test"), dict) else {}
+                active_text = (
+                    f"{saved_selection.get('label') or saved_selection.get('model_id')} "
+                    f"({saved_selection.get('provider') or 'huggingface'}) • role "
+                    f"{saved_selection.get('role', 'coding')} • "
+                    f"{'smoke test recorded' if smoke.get('ok') else 'no smoke test recorded'}\n"
+                )
+                if ok:
+                    active_text += f"File verified: {verification.get('model_ref')}"
+                else:
+                    active_text += (f"{verification.get('error', 'Selection could not be verified.')} "
+                                    f"{verification.get('action', '')}")
+                active_label = QLabel(active_text)
+                active_label.setObjectName("Muted"); active_label.setWordWrap(True)
+                active_layout.addWidget(active_label)
+                active_buttons = QHBoxLayout()
+                reverify = QPushButton("Re-verify")
+                reverify.setToolTip("Re-check that the selected model file exists and matches its recorded size and SHA-256.")
+                reverify.clicked.connect(self.reverify_saved_model)
+                active_buttons.addWidget(reverify)
+                active_buttons.addStretch()
+                active_layout.addLayout(active_buttons)
+                self.models_layout.addWidget(active_card)
+            else:
+                active_note = QLabel(
+                    "No model is selected yet. Search the catalogue below and choose Download & Use; "
+                    "Talven will download, validate, install, start, verify and remember one model.")
+                active_note.setObjectName("Muted"); active_note.setWordWrap(True)
+                self.models_layout.addWidget(active_note)
+
+            usage = library_usage()
+            storage_card = QFrame(); storage_card.setObjectName("InfoCard")
+            storage_layout = QVBoxLayout(storage_card)
+            storage_layout.setContentsMargins(14, 12, 14, 12)
+            storage_layout.setSpacing(6)
+            storage_title = QLabel("Model library storage")
+            storage_title.setObjectName("CardTitle")
+            storage_layout.addWidget(storage_title)
+            storage_label = QLabel(
+                f"{usage.get('total_mib', 0):,.1f} MiB used in {usage.get('base', 'models/')}. "
+                "Model weights stay on this computer and are never uploaded.")
+            storage_label.setObjectName("Muted"); storage_label.setWordWrap(True)
+            storage_layout.addWidget(storage_label)
+            for entry in (usage.get("models") or [])[:6]:
+                row = QHBoxLayout()
+                partial = entry.get("partial_bytes") or 0
+                detail = f"{entry.get('model_id') or entry.get('name')} — {entry.get('total_bytes', 0) / (1024 ** 2):,.1f} MiB"
+                if partial:
+                    detail += " (includes an interrupted partial download)"
+                item_label = QLabel(detail)
+                item_label.setObjectName("Muted"); item_label.setWordWrap(True)
+                row.addWidget(item_label, 1)
+                remove_btn = QPushButton("Remove")
+                remove_btn.setToolTip("Delete this model's files from Talven's model library. Refused while the model is active.")
+                remove_btn.clicked.connect(
+                    lambda checked=False, mid=str(entry.get("model_id") or ""):
+                    self.remove_library_model(mid))
+                row.addWidget(remove_btn)
+                storage_layout.addLayout(row)
+            if not usage.get("models"):
+                empty_lib = QLabel("The model library is empty.")
+                empty_lib.setObjectName("Muted")
+                storage_layout.addWidget(empty_lib)
+            self.models_layout.addWidget(storage_card)
+        except Exception as exc:
+            library_error = QLabel(f"Saved model status is unavailable: {exc}")
+            library_error.setObjectName("Muted"); library_error.setWordWrap(True)
+            self.models_layout.addWidget(library_error)
+
         section = QLabel("Model library")
         section.setObjectName("SectionTitle")
         self.models_layout.addWidget(section)
@@ -6009,6 +6126,22 @@ class TalvenWindow(QMainWindow):
             "publisher labels uncensored, abliterated, or unfiltered; that label is not "
             "proof that the model never refuses.")
         search_row.addWidget(self.model_library_category)
+        self.model_library_provider = QComboBox()
+        self.model_library_provider.addItem("All sources", "all")
+        try:
+            from src.core.model_catalog import PROVIDER_INFO
+            for provider_id, info in PROVIDER_INFO.items():
+                self.model_library_provider.addItem(info["label"], provider_id)
+                self.model_library_provider.setItemData(
+                    self.model_library_provider.count() - 1,
+                    info["note"], Qt.ItemDataRole.ToolTipRole)
+        except Exception:
+            self.model_library_provider.addItem("Hugging Face", "huggingface")
+            self.model_library_provider.addItem("Ollama library", "ollama")
+            self.model_library_provider.addItem("ModelScope", "modelscope")
+        self.model_library_provider.setToolTip(
+            "Choose a model source. Each source reads live metadata from its own public registry API.")
+        search_row.addWidget(self.model_library_provider)
         self.model_library_search_button = QPushButton("Search")
         self.model_library_search_button.clicked.connect(self.search_model_library)
         search_row.addWidget(self.model_library_search_button)
@@ -6062,6 +6195,67 @@ class TalvenWindow(QMainWindow):
         self.models_layout.addWidget(evaluation_card)
         self.models_layout.addStretch()
 
+    # ── saved model lifecycle ───────────────────────────────────────────────
+    def reconnect_saved_model(self):
+        """Validate and reconnect the saved model on startup, off the UI thread."""
+        try:
+            from src.core.model_install import read_selection
+            if not isinstance(read_selection(), dict):
+                return
+            worker = getattr(self, "_model_reconnect_worker", None)
+            if worker is not None and worker.isRunning():
+                return
+            worker = ModelReconnectWorker()
+            self._model_reconnect_worker = worker
+            worker.completed.connect(self._model_reconnected)
+            worker.start()
+        except Exception:
+            pass
+
+    def _model_reconnected(self, result):
+        if not isinstance(result, dict):
+            return
+        if result.get("success"):
+            self.show_toast(
+                f"Reconnected to saved model {result.get('model_id')}.", kind="success")
+            self.refresh_models()
+        elif result.get("model_id") or result.get("issue"):
+            self.show_toast(
+                f"Saved model could not be reconnected: {result.get('error', 'unknown error')}",
+                kind="error")
+
+    def reverify_saved_model(self):
+        try:
+            from src.core.model_install import read_selection, verify_installed_model
+            result = verify_installed_model(read_selection())
+            if result.get("ok"):
+                self.show_toast("Saved model files verified.", kind="success")
+            else:
+                self.show_toast(f"{result.get('error')} {result.get('action', '')}".strip(), kind="error")
+            self.refresh_models()
+        except Exception as exc:
+            self.show_toast(f"Could not verify the saved model: {exc}", kind="error")
+
+    def remove_library_model(self, model_id):
+        try:
+            from src.core.model_install import remove_model
+            answer = QMessageBox.question(
+                self, "Remove model from library",
+                f"Delete the installed files for {model_id} from Talven's model library?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            result = remove_model(model_id)
+            if result.get("success"):
+                self.show_toast(f"Removed {model_id} from the model library.", kind="success")
+            else:
+                self.show_toast(result.get("error", "Could not remove the model."), kind="error")
+            self.refresh_models()
+        except Exception as exc:
+            self.show_toast(f"Could not remove the model: {exc}", kind="error")
+
     # ── model library ───────────────────────────────────────────────────────
     def _clear_model_library_results(self):
         box = getattr(self, "model_library_results_box", None)
@@ -6081,7 +6275,8 @@ class TalvenWindow(QMainWindow):
         self.model_library_status.setText("Searching the model registry…")
         self.model_library_search_button.setEnabled(False)
         category = self.model_library_category.currentData() or "all"
-        worker = ModelLibraryWorker(query, category=category)
+        provider = self.model_library_provider.currentData() or "all"
+        worker = ModelLibraryWorker(query, category=category, provider=provider)
         self._model_library_worker = worker
         worker.results.connect(self._show_model_library_results)
         worker.failed.connect(self._model_library_failed)
@@ -6099,9 +6294,17 @@ class TalvenWindow(QMainWindow):
             self.model_library_status.setText(
                 "No GGUF repositories matched this search. Try broader terms.")
             return
+        error_bits = payload.get("provider_errors") or {}
+        error_text = ""
+        if isinstance(error_bits, dict) and error_bits:
+            error_text = " Unavailable sources: " + "; ".join(
+                f"{name}: {info.get('message', 'failed')}"
+                for name, info in error_bits.items() if isinstance(info, dict)
+            ) + "."
         self.model_library_status.setText(
             f"{payload.get('count', 0)} result(s) from {payload.get('source', 'the registry')}. "
-            "Sizes and quantisations come from the registry; nothing is downloaded until you choose Download.")
+            "Sizes and quantisations come from each registry; nothing is downloaded until you choose a model."
+            + error_text)
 
         from src.core.model_download import model_directory
 
@@ -6114,14 +6317,22 @@ class TalvenWindow(QMainWindow):
             text_layout.addWidget(title)
             files = [entry for entry in (item.get("files") or [])
                      if str(entry.get("path", "")).lower().endswith(".gguf")]
-            quant = files[0].get("quant") if files else ""
-            size_mib = files[0].get("size_mib") if files else None
+            selected = item.get("selected_file") if isinstance(item.get("selected_file"), dict) else {}
+            quant = selected.get("quant") or (files[0].get("quant") if files else "")
+            size_mib = selected.get("size_mib")
+            if size_mib is None and files:
+                size_mib = files[0].get("size_mib")
             size_text = f"{size_mib / 1024:.1f} GiB" if size_mib else "size unknown"
             label = str(item.get("uncensored_label") or "")
             fit = item.get("fit") if isinstance(item.get("fit"), dict) else {}
             meta_block = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
             registry = meta_block.get("registry_reported", {}) if isinstance(meta_block, dict) else {}
+            sources = item.get("sources") if isinstance(item.get("sources"), list) else []
+            source_text = item.get("provider_label") or item.get("source") or "registry"
+            if len(sources) > 1:
+                source_text += f" (+{len(sources) - 1} other source{'s' if len(sources) > 2 else ''})"
             line_one = " • ".join(part for part in (
+                source_text,
                 f"publisher {item.get('publisher') or 'unknown'}",
                 f"licence {item.get('license') or 'unknown'}",
                 f"{quant or 'GGUF'}",
@@ -6132,11 +6343,14 @@ class TalvenWindow(QMainWindow):
                             if context else "context unknown")
             ram = fit.get("estimated_ram_mib")
             fit_bits = [
-                str(fit.get("verdict") or "unknown").replace("_", " "),
-                (f"~{int(ram):,} MiB RAM" if ram else "RAM unknown"),
+                str(fit.get("recommendation") or str(fit.get("verdict") or "unknown").replace("_", " ")),
+                (f"~{int(ram):,} MiB RAM estimated" if ram else "RAM unknown"),
                 ("checksum available" if registry.get("has_checksum") else "no checksum"),
             ]
             line_two = " • ".join(fit_bits) + f" • {context_text}"
+            reasons = fit.get("reasons") if isinstance(fit.get("reasons"), list) else []
+            if reasons:
+                line_two += "\n" + " ".join(str(reason) for reason in reasons[:2])
             line_three = (f"{int(item.get('downloads', 0)):,} downloads • "
                           f"updated {str(item.get('updated', ''))[:10] or 'unknown'}")
             if label:
@@ -6153,23 +6367,21 @@ class TalvenWindow(QMainWindow):
             if installed:
                 state = QLabel("DOWNLOADED"); state.setObjectName("SmallLabel")
                 row.addWidget(state, 0, Qt.AlignmentFlag.AlignTop)
-                assign = QPushButton("Start & Use")
-                assign.setToolTip("Assign the downloaded file to the coding role and start it.")
-                assign.clicked.connect(
-                    lambda checked=False, mid=str(item.get("id", "")): self.assign_downloaded_model(mid))
-                row.addWidget(assign, 0, Qt.AlignmentFlag.AlignBottom)
-            else:
-                download = QPushButton("Download & Use")
-                download.setToolTip(
-                    "Inspect, download with resume and checksum verification, validate the "
-                    "GGUF, register it, start the runtime, and verify readiness.")
-                download.clicked.connect(
-                    lambda checked=False, mid=str(item.get("id", "")),
-                    lbl=str(item.get("title", "")): self.download_catalog_model(mid, lbl))
-                row.addWidget(download, 0, Qt.AlignmentFlag.AlignBottom)
+            action_text = "Verify & Use" if installed else "Download & Use"
+            download = QPushButton(action_text)
+            download.setToolTip(
+                "Inspect, download with resume and checksum verification, validate every "
+                "GGUF shard, register it, start the runtime, verify readiness and run a "
+                "small smoke-test completion before activating it.")
+            download.clicked.connect(
+                lambda checked=False, mid=str(item.get("id", "")),
+                lbl=str(item.get("title", "")),
+                prov=str(item.get("source", "")):
+                self.download_catalog_model(mid, lbl, provider=prov))
+            row.addWidget(download, 0, Qt.AlignmentFlag.AlignBottom)
             self.model_library_results_box.addWidget(card)
 
-    def download_catalog_model(self, model_id, label=""):
+    def download_catalog_model(self, model_id, label="", provider=""):
         if getattr(self, "_model_download_worker", None) is not None \
                 and self._model_download_worker.isRunning():
             self.show_toast("Another model download is already running.")
@@ -6181,7 +6393,7 @@ class TalvenWindow(QMainWindow):
         dialog.setAutoClose(False)
         dialog.setAutoReset(False)
         dialog.setValue(0)
-        worker = ModelInstallWorker(model_id, role="coding")
+        worker = ModelInstallWorker(model_id, role="coding", provider=provider)
         self._model_download_worker = worker
         self._model_download_dialog = dialog
         dialog.canceled.connect(worker.cancel)
@@ -6196,13 +6408,17 @@ class TalvenWindow(QMainWindow):
         try:
             if not isinstance(data, dict) or dialog is None:
                 return
+            stage = str(data.get("stage") or "download")
+            message = data.get("message")
             percent = data.get("percent")
             name = str(data.get("file", "")).split("/")[-1]
-            if percent is None:
-                dialog.setLabelText(f"Downloading {name}…")
-            else:
-                dialog.setLabelText(f"Downloading {name} — {percent:.1f}%")
+            if percent is not None:
                 dialog.setValue(int(percent))
+                dialog.setLabelText(f"{stage.replace('_', ' ').title()}: {name} — {percent:.1f}%")
+            elif message:
+                dialog.setLabelText(str(message))
+            elif name:
+                dialog.setLabelText(f"{stage.replace('_', ' ').title()}: {name}…")
         except RuntimeError:
             pass
 
@@ -6215,25 +6431,31 @@ class TalvenWindow(QMainWindow):
         if not isinstance(result, dict) or not result.get("success"):
             stage = str((result or {}).get("stage") or "download")
             error = (result or {}).get("error", "Unknown download error.")
+            smoke = (result or {}).get("smoke_test") if isinstance((result or {}).get("smoke_test"), dict) else {}
+            diagnostic = ""
+            if stage == "smoke_test" and smoke.get("checks"):
+                diagnostic = " Checks: " + ", ".join(
+                    f"{name}={info.get('status') if isinstance(info, dict) else info}"
+                    for name, info in smoke["checks"].items())
             self.model_library_status.setText(
-                f"Download & Use failed during {stage}: {error}")
+                f"Download & Use failed during {stage}: {error}{diagnostic}. "
+                "The previous working model was left in place.")
             self.show_toast(f"Model install failed ({stage}): {error}", kind="error")
             return
         total = int(((result.get("downloaded") or {}).get("total_bytes")) or 0)
         fit = result.get("fit") if isinstance(result.get("fit"), dict) else {}
-        ram = fit.get("estimated_ram_mib")
-        readiness = result.get("readiness") if isinstance(result.get("readiness"), dict) else {}
-        state = readiness.get("state", "loading")
-        ready_text = ("ready" if state == "ready" else "still loading — check Models for readiness")
+        ram = fit.get("estimated_ram_mib") or 0
+        smoke = result.get("smoke_test") if isinstance(result.get("smoke_test"), dict) else {}
+        selected = result.get("selected_file") if isinstance(result.get("selected_file"), dict) else {}
+        smoke_text = ("smoke test passed" if smoke.get("ok") and not smoke.get("skipped")
+                      else "smoke test skipped (test engine)" if smoke.get("skipped") else "smoke test failed")
         self.model_library_status.setText(
             f"{result.get('summary') or result.get('model_id')} installed for the "
-            f"{result.get('role', 'coding')} role. "
-            f"{total / (1024 ** 3):.1f} GiB downloaded; ~{int(ram):,} MiB RAM estimated; "
-            f"runtime {ready_text}."
+            f"{result.get('role', 'coding')} role from {result.get('provider', 'huggingface')}. "
+            f"{total / (1024 ** 3):.1f} GiB present; ~{int(ram):,} MiB RAM estimated; "
+            f"{selected.get('quant') or 'GGUF'}; {smoke_text}."
         )
-        self.show_toast(
-            "Model installed and ready." if state == "ready" else "Model installed; the runtime is still loading.",
-            kind="success")
+        self.show_toast("Model installed, verified and ready.", kind="success")
         self.refresh_models()
         self.search_model_library()
 
@@ -8999,13 +9221,15 @@ class TalvenWindow(QMainWindow):
         except Exception:
             pass
         try:
-            if settings.get("tray_enabled", True) and self.tray is None:
+            tray_wanted = bool(settings.get("close_to_tray", False)
+                               or settings.get("tray_enabled", False))
+            if tray_wanted and self.tray is None:
                 from src.gui.tray import TrayController
 
                 self.tray = TrayController(self)
                 if not self.tray.setup(self.windowIcon()):
                     self.tray = None
-            elif not settings.get("tray_enabled", True) and self.tray is not None:
+            elif not tray_wanted and self.tray is not None:
                 if self.tray.icon is not None:
                     self.tray.icon.hide()
                 self.tray = None
