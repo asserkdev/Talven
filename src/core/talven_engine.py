@@ -129,25 +129,139 @@ class TalvenEngineClient:
             except Exception:
                 pass
 
+    def _call(self, action: str, params: Dict[str, Any] | None = None, timeout: int = 4) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "id": "desktop",
+            "action": action,
+            "protocol_version": 2,
+            "timeout_ms": int(timeout) * 1000,
+        }
+        if params is not None:
+            payload["params"] = params
+        return self.request(payload, timeout)
+
     def status(self, timeout: int = 4) -> Dict[str, Any]:
         """Read the engine's structured state, returning a safe failure shape."""
-        return self.request({"id": "desktop", "action": "status"}, timeout)
+        return self.request({"id": "desktop", "action": "status", "protocol_version": 2}, timeout)
+
+    def ping(self, timeout: int = 4) -> Dict[str, Any]:
+        return self._call("ping", {}, timeout)
+
+    def capabilities(self, timeout: int = 4) -> Dict[str, Any]:
+        return self._call("capabilities", {}, timeout)
 
     def replace_models(self, models: list[Dict[str, Any]], timeout: int = 4) -> Dict[str, Any]:
         """Persist a complete model catalog through the local Rust engine."""
         return self.request(
-            {"id": "desktop", "action": "replace_models", "models": models}, timeout,
+            {"id": "desktop", "action": "replace_models", "models": models, "protocol_version": 2},
+            timeout,
         )
 
     def start_model(self, model_id: str, timeout: int = 4) -> Dict[str, Any]:
-        return self.request({"id": "desktop", "action": "start_model", "model_id": model_id}, timeout)
+        return self.request(
+            {"id": "desktop", "action": "start_model", "model_id": model_id, "protocol_version": 2},
+            timeout,
+        )
 
     def stop_model(self, model_id: str, timeout: int = 4) -> Dict[str, Any]:
-        return self.request({"id": "desktop", "action": "stop_model", "model_id": model_id}, timeout)
+        return self.request(
+            {"id": "desktop", "action": "stop_model", "model_id": model_id, "protocol_version": 2},
+            timeout,
+        )
 
     def refresh_model_health(self, timeout: int = 4) -> Dict[str, Any]:
-        return self.request({"id": "desktop", "action": "refresh_model_health"}, timeout)
+        return self.request(
+            {"id": "desktop", "action": "refresh_model_health", "protocol_version": 2}, timeout
+        )
 
     def stop_all(self, timeout: int = 8) -> Dict[str, Any]:
         """Stop every local model process Talven owns (used on full exit)."""
-        return self.request({"id": "desktop", "action": "stop_all"}, timeout)
+        return self.request(
+            {"id": "desktop", "action": "stop_all", "protocol_version": 2}, timeout
+        )
+
+    # -- Typed runtime services (protocol version 2) ---------------------
+
+    def hash_file(self, path: Path | str, timeout_ms: int = 30000) -> Dict[str, Any]:
+        return self._call("hash_file", {"path": str(path), "timeout_ms": timeout_ms}, timeout=max(4, timeout_ms // 1000 + 2))
+
+    def verify_and_place(self, source: Path | str, target: Path | str, *,
+                         expected_size: int | None = None,
+                         expected_sha256: str | None = None,
+                         place: bool = True, move_source: bool = True,
+                         remove_on_mismatch: bool = False,
+                         timeout_ms: int | None = None) -> Dict[str, Any]:
+        params: Dict[str, Any] = {
+            "source": str(source), "target": str(target),
+            "place": bool(place), "move_source": bool(move_source),
+            "remove_on_mismatch": bool(remove_on_mismatch),
+        }
+        if expected_size is not None:
+            params["expected_size"] = int(expected_size)
+        if expected_sha256 is not None:
+            params["expected_sha256"] = str(expected_sha256)
+        if timeout_ms is not None:
+            params["timeout_ms"] = int(timeout_ms)
+        return self._call("verify_and_place", params, timeout=max(8, (timeout_ms or 0) // 1000 + 8))
+
+    def atomic_write(self, path: Path | str, data: str | bytes) -> Dict[str, Any]:
+        text = data.decode("utf-8") if isinstance(data, (bytes, bytearray)) else str(data)
+        return self._call("atomic_write", {"path": str(path), "data": text})
+
+    def estimate_fit(self, files: list[Dict[str, Any]], hardware: Dict[str, Any],
+                     context_size: int | None = None) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"files": files, "hardware": hardware}
+        if context_size is not None:
+            params["context_size"] = int(context_size)
+        return self._call("estimate_fit", params)
+
+    def select_model_file(self, files: list[Dict[str, Any]], hardware: Dict[str, Any],
+                          context_size: int | None = None, preferred_quant: str = "",
+                          allow_low_memory: bool = False) -> Dict[str, Any]:
+        params: Dict[str, Any] = {
+            "files": files, "hardware": hardware,
+            "preferred_quant": preferred_quant, "allow_low_memory": bool(allow_low_memory),
+        }
+        if context_size is not None:
+            params["context_size"] = int(context_size)
+        return self._call("select_model_file", params)
+
+    def normalize_model(self, payload: Dict[str, Any], *, with_files: bool = False,
+                        with_fit: bool = False, hardware: Dict[str, Any] | None = None) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"payload": payload, "with_files": bool(with_files), "with_fit": bool(with_fit)}
+        if hardware is not None:
+            params["hardware"] = hardware
+        return self._call("normalize_model", params)
+
+    def workspace_index(self, root: Path | str, **options: Any) -> Dict[str, Any]:
+        params = {"root": str(root), **options}
+        return self._call("workspace_index", params)
+
+    def workspace_search(self, root: Path | str, query: str, **options: Any) -> Dict[str, Any]:
+        params = {"root": str(root), "query": str(query), **options}
+        return self._call("workspace_search", params)
+
+    def journal_append(self, path: Path | str, events: list[Dict[str, Any]] | Dict[str, Any]) -> Dict[str, Any]:
+        items = events if isinstance(events, list) else [events]
+        return self._call("journal_append", {"path": str(path), "events": items})
+
+    def journal_read(self, path: Path | str, *, offset: int = 0, limit: int = 200,
+                     missing_ok: bool = True) -> Dict[str, Any]:
+        return self._call("journal_read", {
+            "path": str(path), "offset": int(offset), "limit": int(limit), "missing_ok": bool(missing_ok),
+        })
+
+    def journal_recover(self, path: Path | str) -> Dict[str, Any]:
+        return self._call("journal_recover", {"path": str(path)})
+
+    def checkpoint_save(self, directory: Path | str, name: str, payload: Any) -> Dict[str, Any]:
+        return self._call("checkpoint_save", {"dir": str(directory), "name": str(name), "payload": payload})
+
+    def checkpoint_load(self, directory: Path | str, name: str) -> Dict[str, Any]:
+        return self._call("checkpoint_load", {"dir": str(directory), "name": str(name)})
+
+    def recovery_report(self, directory: Path | str, journal: Path | str | None = None) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"dir": str(directory)}
+        if journal is not None:
+            params["journal"] = str(journal)
+        return self._call("recovery_report", params)

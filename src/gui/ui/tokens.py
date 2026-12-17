@@ -153,6 +153,7 @@ def build_stylesheet(settings: Dict[str, Any]) -> str:
     density = str(settings.get("density", "Comfortable") or "Comfortable")
     pad = {"Compact": 6, "Spacious": 12}.get(density, 9)
     bg, surface, surface2, raised = t["bg"], t["surface"], t["surface2"], t["raised"]
+    bg_alt = t["bg_alt"]
     border, strong = t["border"], t["border_strong"]
     text, sub, muted, accent = t["text"], t["sub"], t["muted"], t["accent"]
     return f"""
@@ -768,6 +769,51 @@ QStatusBar {{
     color: {muted};
     border-top: 1px solid {border};
 }}
+
+/* ── Settings screen ───────────────────────────────────── */
+QFrame#SettingsGroup {{
+    background: {surface};
+    border: 1px solid {border};
+    border-radius: 14px;
+}}
+QFrame#SettingsHeader, QFrame#SettingsFooter {{
+    background: {bg_alt};
+    border-bottom: 1px solid {border};
+}}
+QFrame#SettingsFooter {{
+    border-bottom: none;
+    border-top: 1px solid {border};
+}}
+QLabel#SettingsTitle {{
+    font-size: {fs + 8}px;
+    font-weight: 700;
+    letter-spacing: -0.4px;
+    color: {text};
+}}
+QLabel#SettingLabel {{
+    color: {text};
+    font-weight: 550;
+}}
+QLabel#SettingNote {{
+    color: {muted};
+    font-size: {fs - 1}px;
+}}
+QLabel#SaveState {{
+    color: {muted};
+    font-weight: 600;
+}}
+QLabel#SaveState[state="dirty"] {{ color: {t['warning']}; }}
+QLabel#SaveState[state="saved"] {{ color: {t['success']}; }}
+QLabel#SettingsEmpty {{
+    color: {muted};
+}}
+QLineEdit#SettingsSearch {{
+    background: {t['input']};
+    border: 1px solid {border};
+    border-radius: 10px;
+    padding: 9px 12px;
+}}
+QLineEdit#SettingsSearch:focus {{ border-color: {accent}; }}
 """
 
 

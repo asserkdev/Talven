@@ -51,6 +51,14 @@ fn acquire_lock(catalog: &Path) -> Result<std::fs::File, String> {
     Err("timed out waiting for the model catalogue lock".to_owned())
 }
 
+const STATE_ACTIONS: &[&str] = &[
+    "replace_models",
+    "start_model",
+    "stop_model",
+    "stop_all",
+    "refresh_model_health",
+];
+
 fn main() {
     let argument = std::env::args().nth(1).unwrap_or_default();
     match argument.as_str() {
@@ -85,13 +93,16 @@ fn main() {
             continue;
         }
         let output = match serde_json::from_str::<Request>(&line) {
-            Ok(request) if request.action == "shutdown" => {
-                "{\"ok\":true,\"event\":\"engine_stopped\"}".to_owned()
-            }
+            Ok(request) if request.action == "shutdown" => format!(
+                "{{\"ok\":true,\"event\":\"engine_stopped\",\"protocol_version\":{}}}",
+                talven_engine::PROTOCOL_VERSION
+            ),
             Ok(request) => {
-                let mutating = request.action != "status"
-                    && request.action != "health"
-                    && request.action != "models";
+                // Only catalogue/lifecycle actions take the persistence lock
+                // and rewrite the catalogue.  Pure tool actions (hashing,
+                // fit, workspace search, journal, checkpoints) must never
+                // contend on or rewrite model state.
+                let mutating = STATE_ACTIONS.contains(&request.action.as_str());
                 if !mutating {
                     let mut state = EngineState::load_or_default(&catalog);
                     let response = handle_request(&mut state, request);

@@ -1288,629 +1288,10 @@ class TaskRunCard(QFrame):
         self.checks.setPlainText("\n\n".join(checks) or "No verification command ran in this phase.")
 
 
-class SettingsDialog(QDialog):
-    changed = pyqtSignal(dict)
-
-    def __init__(self, settings, parent=None):
-        super().__init__(parent)
-
-        self.settings = dict(settings)
-
-        self.setWindowTitle("Talven Settings")
-        self.resize(900, 650)
-
-        root = QVBoxLayout(self)
-
-        tabs = QTabWidget()
-        root.addWidget(tabs)
-
-        # General
-        general = QWidget()
-        form = QFormLayout(general)
-
-        self.start_home = QCheckBox()
-        self.start_home.setChecked(
-            self.settings.get("start_home", True)
-        )
-
-        self.auto_title = QCheckBox()
-        self.auto_title.setChecked(
-            self.settings.get("auto_title", True)
-        )
-
-        form.addRow("Open on Home", self.start_home)
-        form.addRow("Automatic chat titles", self.auto_title)
-
-        self.confirm_bulk_delete = QCheckBox()
-        self.confirm_bulk_delete.setChecked(
-            self.settings.get("confirm_bulk_delete", True)
-        )
-        form.addRow("Confirm bulk delete", self.confirm_bulk_delete)
-
-        self.toast_seconds = QSpinBox()
-        self.toast_seconds.setRange(1, 10)
-        self.toast_seconds.setValue(int(self.settings.get("toast_seconds", 4)))
-        form.addRow("Toast duration (s)", self.toast_seconds)
-
-        tabs.addTab(general, "General")
-
-        # Appearance
-        appearance = QWidget()
-        af = QFormLayout(appearance)
-
-        self.theme = QComboBox()
-        self.theme.addItems([
-            "Obsidian",
-            "Graphite",
-            "Midnight",
-            "Light",
-        ])
-        self.theme.setCurrentText(
-            self.settings.get("theme", "Obsidian")
-        )
-
-        self.accent = QComboBox()
-        self.accent.addItems([
-            "Electric Blue",
-            "Violet",
-            "Cyan",
-            "Emerald",
-            "Amber",
-        ])
-        self.accent.setCurrentText(
-            self.settings.get("accent", "Electric Blue")
-        )
-
-        self.density = QComboBox()
-        self.density.addItems([
-            "Comfortable",
-            "Compact",
-            "Spacious",
-        ])
-        self.density.setCurrentText(
-            self.settings.get("density", "Comfortable")
-        )
-
-        self.font_size = QSpinBox()
-        self.font_size.setRange(10, 22)
-        self.font_size.setValue(
-            int(self.settings.get("font_size", 14))
-        )
-
-        self.animations = QCheckBox()
-        self.animations.setChecked(
-            self.settings.get("animations", True)
-        )
-
-        af.addRow("Theme", self.theme)
-        af.addRow("Accent", self.accent)
-        af.addRow("Density", self.density)
-        af.addRow("Font size", self.font_size)
-        af.addRow("Animations", self.animations)
-
-        tabs.addTab(appearance, "Appearance")
-
-        # Chat
-        chat = QWidget()
-        cf = QFormLayout(chat)
-
-        self.show_timestamps = QCheckBox()
-        self.show_timestamps.setChecked(
-            self.settings.get("show_timestamps", False)
-        )
-
-        self.stream = QCheckBox()
-        self.stream.setChecked(
-            self.settings.get("stream", True)
-        )
-
-        self.enter_to_send = QCheckBox()
-        self.enter_to_send.setChecked(
-            self.settings.get("enter_to_send", False)
-        )
-
-        cf.addRow("Show timestamps", self.show_timestamps)
-        cf.addRow("Stream responses", self.stream)
-        cf.addRow("Enter sends message", self.enter_to_send)
-
-        self.auto_read = QCheckBox()
-        self.auto_read.setChecked(self.settings.get("auto_read", False))
-        cf.addRow("Read replies aloud", self.auto_read)
-
-        self.notify_background = QCheckBox()
-        self.notify_background.setChecked(
-            self.settings.get("notify_background", True)
-        )
-        notify_note = QLabel("Toast + sound when a background chat finishes while you work elsewhere.")
-        notify_note.setObjectName("Muted"); notify_note.setWordWrap(True)
-        cf.addRow("Background finish alerts", self.notify_background); cf.addRow("", notify_note)
-
-        self.notify_system = QCheckBox()
-        self.notify_system.setChecked(self.settings.get("notify_system", True))
-        system_note = QLabel("Desktop notifications for finished tasks, questions that need you, and important errors — shown even when the window is hidden.")
-        system_note.setObjectName("Muted"); system_note.setWordWrap(True)
-        cf.addRow("Desktop notifications", self.notify_system); cf.addRow("", system_note)
-
-        self.close_to_tray = QCheckBox()
-        self.close_to_tray.setChecked(self.settings.get("close_to_tray", False))
-        tray_note = QLabel("Off by default: closing the window exits Talven. When enabled, closing keeps Talven running in the notification area so background runs and the quick prompt keep working.")
-        tray_note.setObjectName("Muted"); tray_note.setWordWrap(True)
-        cf.addRow("Keep running when closed", self.close_to_tray); cf.addRow("", tray_note)
-
-        self.keep_engine_running = QCheckBox()
-        self.keep_engine_running.setChecked(
-            bool(self.settings.get("keep_engine_running", False)))
-        engine_note = QLabel(
-            "Off by default: exiting Talven stops its local model server so no "
-            "background engine remains. When enabled, exiting leaves the local "
-            "model server running (it keeps using RAM/VRAM and its local port) "
-            "so the next launch can start faster.")
-        engine_note.setObjectName("Muted"); engine_note.setWordWrap(True)
-        cf.addRow("Keep local model engine running", self.keep_engine_running)
-        cf.addRow("", engine_note)
-
-        tabs.addTab(chat, "Chat")
-
-        # AI
-        ai = QWidget()
-        aif = QFormLayout(ai)
-
-        self.model_repo_edit = QLineEdit()
-        self.model_repo_edit.setText(
-            self.settings.get("model_repo", MODEL_REPO)
-        )
-        self.model_repo_edit.setPlaceholderText("e.g. lmstudio-community/Qwen3-4B-GGUF:Q4_K_M")
-        self.model_repo_edit.setToolTip(
-            "HuggingFace model repo for llama-server --hf-repo\n"
-            "Change this to switch models. Restart required."
-        )
-
-        self.server_host_edit = QLineEdit()
-        self.server_host_edit.setText(
-            self.settings.get("server_host", "127.0.0.1")
-        )
-
-        self.server_port_edit = QSpinBox()
-        self.server_port_edit.setRange(1024, 65535)
-        self.server_port_edit.setValue(
-            int(self.settings.get("server_port", 8080))
-        )
-
-        self.ctx_size_edit = QSpinBox()
-        self.ctx_size_edit.setRange(512, 32768)
-        self.ctx_size_edit.setSingleStep(512)
-        self.ctx_size_edit.setValue(
-            int(self.settings.get("ctx_size", 2048))
-        )
-
-        self.threads_edit = QSpinBox()
-        self.threads_edit.setRange(1, 32)
-        self.threads_edit.setValue(
-            int(self.settings.get("threads", 8))
-        )
-
-        self.temperature = QDoubleSpinBoxCompat()
-        self.temperature.setValue(
-            float(self.settings.get("temperature", 0.2))
-        )
-
-        self.response_max_tokens = QSpinBox()
-        self.response_max_tokens.setRange(256, 16384)
-        self.response_max_tokens.setSingleStep(256)
-        self.response_max_tokens.setValue(int(self.settings.get("response_max_tokens", 768)))
-
-        self.default_model_profile = QComboBox()
-        self.default_model_profile.addItem("Quick chat", "quick")
-        self.default_model_profile.addItem("Balanced local", "balanced")
-        self.default_model_profile.addItem("Local coding", "coding")
-        self.default_model_profile.addItem("Low-RAM", "low_ram")
-        profile_index = self.default_model_profile.findData(self.settings.get("model_profile", "balanced"))
-        self.default_model_profile.setCurrentIndex(max(profile_index, 0))
-        self.default_model_profile.setToolTip(
-            "Default local profile. Context and thread changes are applied after restarting the local server."
-        )
-
-        self.default_coding_workflow = QComboBox()
-        self.default_coding_workflow.addItems(["Auto", "Sprint", "Project", "Mission"])
-        self.default_coding_workflow.setCurrentText(self.settings.get("coding_workflow", "Auto"))
-        self.default_coding_workflow.setToolTip(
-            "Default coding workflow. Sprint implements bounded features immediately; "
-            "Project inspects existing code; Mission enables long autonomous work."
-        )
-
-        model_note = QLabel("Restart Talven after changing model settings.")
-        model_note.setObjectName("Muted")
-        model_note.setWordWrap(True)
-
-        aif.addRow("Model repo / path", self.model_repo_edit)
-        aif.addRow("Server host", self.server_host_edit)
-        aif.addRow("Server port", self.server_port_edit)
-        aif.addRow("Context size (tokens)", self.ctx_size_edit)
-        aif.addRow("CPU threads", self.threads_edit)
-        aif.addRow("Temperature", self.temperature)
-        aif.addRow("Max response tokens", self.response_max_tokens)
-        aif.addRow("Default model profile", self.default_model_profile)
-        aif.addRow("Default coding workflow", self.default_coding_workflow)
-
-        cloud_label = QLabel("── Cloud Fallback (when local is offline) ──")
-        cloud_label.setObjectName("Muted")
-        aif.addRow("", cloud_label)
-
-        self.cloud_provider = QComboBox()
-        self.cloud_provider.addItems(["None", "OpenAI", "Anthropic"])
-        self.cloud_provider.setCurrentText(self.settings.get("cloud_provider", "None"))
-
-        self.cloud_api_key = QLineEdit()
-        self.cloud_api_key.setEchoMode(QLineEdit.EchoMode.Password)
-        self.cloud_api_key.setText(self.settings.get("cloud_api_key", ""))
-        self.cloud_api_key.setPlaceholderText("sk-... or ant-...")
-
-        self.cloud_model_edit = QLineEdit()
-        self.cloud_model_edit.setText(self.settings.get("cloud_model", ""))
-        self.cloud_model_edit.setPlaceholderText("gpt-4o-mini / claude-3-haiku-...")
-
-        aif.addRow("Cloud provider", self.cloud_provider)
-        aif.addRow("API key", self.cloud_api_key)
-        aif.addRow("Cloud model", self.cloud_model_edit)
-        self.elite_workflow = QComboBox()
-        self.elite_workflow.addItems(["Review", "Mission", "Architect", "Debugger", "Release"])
-        self.elite_workflow.setCurrentText(self.settings.get("elite_workflow", "Review"))
-        self.elite_workflow.setToolTip("The specialist behavior used after the private Elite command. Normal mode retains the full development toolset.")
-        aif.addRow("Elite workflow", self.elite_workflow)
-        aif.addRow("", model_note)
-
-        tabs.addTab(ai, "AI")
-
-        # Media
-        media = QWidget()
-        media_form = QFormLayout(media)
-        media_help = QLabel("Configure optional image generation and local image understanding. Talven only contacts a vision service when you attach an image.")
-        media_help.setObjectName("Muted"); media_help.setWordWrap(True)
-        self.image_provider = QComboBox(); self.image_provider.addItems(["None", "Local diffusion / FLUX", "OpenAI Images"])
-        self.image_provider.setCurrentText(self.settings.get("image_provider", "None"))
-        self.image_endpoint = QLineEdit(); self.image_endpoint.setText(self.settings.get("image_endpoint", "")); self.image_endpoint.setPlaceholderText("http://127.0.0.1:7860 or provider endpoint")
-        self.image_api_key = QLineEdit(); self.image_api_key.setEchoMode(QLineEdit.EchoMode.Password); self.image_api_key.setText(self.settings.get("image_api_key", "")); self.image_api_key.setPlaceholderText("Optional cloud API key")
-        media_form.addRow("", media_help); media_form.addRow("Image provider", self.image_provider); media_form.addRow("Endpoint", self.image_endpoint); media_form.addRow("API key", self.image_api_key)
-        self.vision_provider = QComboBox(); self.vision_provider.addItems(["None", "Local Moondream / llama.cpp"])
-        self.vision_provider.setCurrentText(self.settings.get("vision_provider", "None"))
-        self.vision_provider.setToolTip("Uses a local image-understanding model only for attached images; it never replaces the coding model.")
-        self.vision_endpoint = QLineEdit(); self.vision_endpoint.setText(self.settings.get("vision_endpoint", "http://127.0.0.1:18420")); self.vision_endpoint.setPlaceholderText("http://127.0.0.1:18420")
-        media_form.addRow("Vision companion", self.vision_provider); media_form.addRow("Vision endpoint", self.vision_endpoint)
-        self.default_image_preset = QComboBox(); self.default_image_preset.addItems(["icon", "hero", "social", "sprite", "texture"])
-        self.default_image_preset.setCurrentText(str(self.settings.get("default_image_preset", "icon")))
-        media_form.addRow("Default preset", self.default_image_preset)
-        tabs.addTab(media, "Media")
-
-        # Memory
-        memory = QWidget()
-        mf = QFormLayout(memory)
-
-        self.memory_enabled = QCheckBox()
-        self.memory_enabled.setChecked(
-            self.settings.get("memory_enabled", True)
-        )
-
-        mf.addRow("Persistent memory", self.memory_enabled)
-
-        self.recall_limit = QSpinBox()
-        self.recall_limit.setRange(1, 50)
-        self.recall_limit.setValue(int(self.settings.get("recall_limit", 10)))
-        mf.addRow("Recall search depth", self.recall_limit)
-
-        tabs.addTab(memory, "Memory")
-
-        # Projects
-        projects = QWidget()
-        pf = QFormLayout(projects)
-
-        self.hide_technical = QCheckBox()
-        self.hide_technical.setChecked(
-            self.settings.get("hide_technical", True)
-        )
-
-        pf.addRow("Hide technical folders", self.hide_technical)
-
-        self.max_tree_depth = QSpinBox()
-        self.max_tree_depth.setRange(1, 8)
-        self.max_tree_depth.setValue(int(self.settings.get("max_tree_depth", 4)))
-        pf.addRow("Explorer depth", self.max_tree_depth)
-
-        tabs.addTab(projects, "Projects")
-
-        # Tools
-        tools = QWidget()
-        tf = QFormLayout(tools)
-
-        self.allow_tools = QCheckBox()
-        self.allow_tools.setChecked(
-            self.settings.get("allow_tools", True)
-        )
-
-        self.chatbot_mode_setting = QCheckBox()
-        self.chatbot_mode_setting.setChecked(
-            self.settings.get("chatbot_mode", False)
-        )
-
-        tf.addRow("Enable Talven tools", self.allow_tools)
-        tf.addRow("Default to Chatbot mode", self.chatbot_mode_setting)
-
-        self.show_run_plan = QCheckBox()
-        self.show_run_plan.setChecked(self.settings.get("show_run_plan", True))
-        plan_note = QLabel("Before a Build run, show its editable steps, limits, and definition of done. Ask and Review remain immediate.")
-        plan_note.setObjectName("Muted"); plan_note.setWordWrap(True)
-        tf.addRow("Show Run Plan before Build", self.show_run_plan)
-        tf.addRow("", plan_note)
-
-        self.task_max_minutes = QSpinBox()
-        self.task_max_minutes.setRange(1, 240)
-        self.task_max_minutes.setValue(int(self.settings.get("task_max_minutes", 30)))
-        self.task_max_tool_calls = QSpinBox()
-        self.task_max_tool_calls.setRange(1, 100)
-        self.task_max_tool_calls.setValue(int(self.settings.get("task_max_tool_calls", 12)))
-        self.task_max_files = QSpinBox()
-        self.task_max_files.setRange(1, 200)
-        self.task_max_files.setValue(int(self.settings.get("task_max_files", 20)))
-        tf.addRow("Default run time (minutes)", self.task_max_minutes)
-        tf.addRow("Default tool-call limit", self.task_max_tool_calls)
-        tf.addRow("Default file-change limit", self.task_max_files)
-
-        self.desktop_operator_enabled = QCheckBox()
-        self.desktop_operator_enabled.setChecked(self.settings.get("desktop_operator_enabled", True))
-        desktop_note = QLabel("Lets Talven visibly control installed Windows apps using the mouse and keyboard. It will not automate terminals, credential prompts, or security apps. Restart Talven after changing this setting.")
-        desktop_note.setObjectName("Muted"); desktop_note.setWordWrap(True)
-        tf.addRow("Allow desktop app control", self.desktop_operator_enabled)
-        tf.addRow("", desktop_note)
-
-        self.autonomy_level = QComboBox()
-        self.autonomy_level.addItems(["Read-only", "Balanced", "Full project"])
-        self.autonomy_level.setCurrentText(self.settings.get("autonomy_level", "Full project"))
-        autonomy_note = QLabel("A coarse permission preset. The Default work mode below is what the composer actually starts in; you can still change the mode per message.")
-        autonomy_note.setObjectName("Muted"); autonomy_note.setWordWrap(True)
-        tf.addRow("Default autonomy", self.autonomy_level); tf.addRow("", autonomy_note)
-
-        self.default_work_mode = QComboBox()
-        self.default_work_mode.addItems(["Ask", "Plan", "Build", "Review", "Uncensored"])
-        saved_work_mode = self.settings.get("work_mode", "")
-        if saved_work_mode not in {"Ask", "Plan", "Build", "Review", "Uncensored"}:
-            saved_work_mode = {"Read-only": "Ask", "Balanced": "Plan", "Full project": "Build"}.get(
-                self.settings.get("autonomy_level"), "Build")
-        self.default_work_mode.setCurrentText(saved_work_mode)
-        work_mode_note = QLabel(
-            "Mode the composer starts in. Uncensored combines Ask, Plan, Build and Review with direct "
-            "answers; it can write files and run commands only after you approve each full run.")
-        work_mode_note.setObjectName("Muted"); work_mode_note.setWordWrap(True)
-        tf.addRow("Default work mode", self.default_work_mode); tf.addRow("", work_mode_note)
-
-        self.max_autonomous_phases = QSpinBox()
-        self.max_autonomous_phases.setRange(1, 1000)
-        self.max_autonomous_phases.setValue(int(self.settings.get("max_autonomous_phases", 360)))
-        phase_note = QLabel("Maximum durable Build phases for one mission. Each phase saves its progress and can continue large architecture work without depending on one chat response.")
-        phase_note.setObjectName("Muted"); phase_note.setWordWrap(True)
-        tf.addRow("Autonomous phase budget", self.max_autonomous_phases); tf.addRow("", phase_note)
-
-        self.max_bg_jobs = QSpinBox()
-        self.max_bg_jobs.setRange(1, 10)
-        self.max_bg_jobs.setValue(int(self.settings.get("max_bg_jobs", 5)))
-        bg_note = QLabel("How many detached terminal jobs (servers, watchers, suites) may run at once.")
-        bg_note.setObjectName("Muted"); bg_note.setWordWrap(True)
-        tf.addRow("Max background jobs", self.max_bg_jobs); tf.addRow("", bg_note)
-
-        tabs.addTab(tools, "Tools")
-
-        # Shortcuts
-        shortcuts = QWidget()
-        sf = QFormLayout(shortcuts)
-
-        sf.addRow(
-            "New chat",
-            QLabel("Ctrl + N")
-        )
-        sf.addRow(
-            "Command palette",
-            QLabel("Ctrl + K")
-        )
-        sf.addRow(
-            "Settings",
-            QLabel("Ctrl + ,")
-        )
-        sf.addRow(
-            "Send",
-            QLabel("Ctrl + Enter")
-        )
-
-        self.quick_prompt_shortcut = QLineEdit(
-            str(self.settings.get("quick_prompt_shortcut", "Ctrl+Alt+Space")))
-        self.quick_prompt_shortcut.setPlaceholderText("Ctrl+Alt+Space")
-        self.quick_prompt_shortcut.setToolTip(
-            "System-wide shortcut that opens the Quick prompt window from any application. "
-            "Needs at least one modifier (Ctrl, Alt, Shift or Win).")
-        sf.addRow("Quick prompt (global)", self.quick_prompt_shortcut)
-        hotkey_note = QLabel(
-            "A system-wide shortcut is registered with Windows. If another application "
-            "already owns the combination, Talven says so and falls back to an in-app shortcut.")
-        hotkey_note.setObjectName("Muted"); hotkey_note.setWordWrap(True)
-        sf.addRow("", hotkey_note)
-
-        tabs.addTab(shortcuts, "Shortcuts")
-
-        # Advanced
-        advanced = QWidget()
-        xf = QFormLayout(advanced)
-
-        self.debug = QCheckBox()
-        self.debug.setChecked(
-            self.settings.get("debug", False)
-        )
-
-        xf.addRow("Debug information", self.debug)
-
-        self.run_budget_hours = QSpinBox()
-        self.run_budget_hours.setRange(1, 72)
-        self.run_budget_hours.setValue(int(self.settings.get("run_budget_hours", 5)))
-        budget_note = QLabel("Maximum hours one autonomous Build run may work without you. Applies on next run.")
-        budget_note.setObjectName("Muted"); budget_note.setWordWrap(True)
-        xf.addRow("Run budget (hours)", self.run_budget_hours); xf.addRow("", budget_note)
-
-        self.max_continuations = QSpinBox()
-        self.max_continuations.setRange(1, 100)
-        self.max_continuations.setValue(int(self.settings.get("max_continuations", 12)))
-        xf.addRow("Max output continuations", self.max_continuations)
-
-        self.stall_limit = QSpinBox()
-        self.stall_limit.setRange(1, 20)
-        self.stall_limit.setValue(int(self.settings.get("stall_limit", 4)))
-        stall_note = QLabel("Stop a run after this many iterations with zero measurable progress (files written / tools used).")
-        stall_note.setObjectName("Muted"); stall_note.setWordWrap(True)
-        xf.addRow("Stall limit", self.stall_limit); xf.addRow("", stall_note)
-
-        self.keep_backups = QSpinBox()
-        self.keep_backups.setRange(1, 20)
-        self.keep_backups.setValue(int(self.settings.get("keep_backups", 5)))
-        xf.addRow("Backup versions kept", self.keep_backups)
-
-        self.notify_sound = QCheckBox()
-        self.notify_sound.setChecked(self.settings.get("notify_sound", True))
-        xf.addRow("Notification sound", self.notify_sound)
-
-        erase_note = QLabel("Deletes Talven's local conversations, memory, task history, playbooks, project briefs, settings, and audit records. It does not delete your projects, models, runtime, or the application.")
-        erase_note.setObjectName("Muted"); erase_note.setWordWrap(True)
-        erase = QPushButton("Remove all Talven data")
-        erase.setObjectName("DangerButton")
-        erase.clicked.connect(self.remove_all_data)
-        xf.addRow("Local data", erase_note)
-        xf.addRow("", erase)
-
-        tabs.addTab(advanced, "Advanced")
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save |
-            QDialogButtonBox.StandardButton.Cancel
-        )
-
-        buttons.accepted.connect(self.save)
-        buttons.rejected.connect(self.reject)
-
-        root.addWidget(buttons)
-
-    def save(self):
-        self.settings.update({
-            "start_home": self.start_home.isChecked(),
-            "auto_title": self.auto_title.isChecked(),
-            "confirm_bulk_delete": self.confirm_bulk_delete.isChecked(),
-            "toast_seconds": self.toast_seconds.value(),
-            "theme": self.theme.currentText(),
-            "accent": self.accent.currentText(),
-            "density": self.density.currentText(),
-            "font_size": self.font_size.value(),
-            "animations": self.animations.isChecked(),
-            "show_timestamps": self.show_timestamps.isChecked(),
-            "stream": self.stream.isChecked(),
-            "enter_to_send": self.enter_to_send.isChecked(),
-            "notify_background": self.notify_background.isChecked(),
-            "notify_system": self.notify_system.isChecked(),
-            "close_to_tray": self.close_to_tray.isChecked(),
-            "keep_engine_running": self.keep_engine_running.isChecked(),
-            "quick_prompt_shortcut": self.quick_prompt_shortcut.text().strip() or "Ctrl+Alt+Space",
-            "auto_read": self.auto_read.isChecked(),
-            "temperature": self.temperature.value(),
-            "response_max_tokens": self.response_max_tokens.value(),
-            "model_profile": self.default_model_profile.currentData() or "balanced",
-            "coding_workflow": self.default_coding_workflow.currentText(),
-            "model_repo": self.model_repo_edit.text().strip(),
-            "server_host": self.server_host_edit.text().strip(),
-            "server_port": self.server_port_edit.value(),
-            "ctx_size": self.ctx_size_edit.value(),
-            "threads": self.threads_edit.value(),
-            "cloud_provider": self.cloud_provider.currentText(),
-            "cloud_api_key": self.cloud_api_key.text().strip(),
-            "cloud_model": self.cloud_model_edit.text().strip(),
-            "elite_workflow": self.elite_workflow.currentText(),
-            "image_provider": self.image_provider.currentText(),
-            "image_endpoint": self.image_endpoint.text().strip(),
-            "image_api_key": self.image_api_key.text().strip(),
-            "vision_provider": self.vision_provider.currentText(),
-            "vision_endpoint": self.vision_endpoint.text().strip(),
-            "default_image_preset": self.default_image_preset.currentText(),
-            "memory_enabled": self.memory_enabled.isChecked(),
-            "recall_limit": self.recall_limit.value(),
-            "hide_technical": self.hide_technical.isChecked(),
-            "max_tree_depth": self.max_tree_depth.value(),
-            "allow_tools": self.allow_tools.isChecked(),
-            "show_run_plan": self.show_run_plan.isChecked(),
-            "task_max_minutes": self.task_max_minutes.value(),
-            "task_max_tool_calls": self.task_max_tool_calls.value(),
-            "task_max_files": self.task_max_files.value(),
-            "chatbot_mode": self.chatbot_mode_setting.isChecked(),
-            "desktop_operator_enabled": self.desktop_operator_enabled.isChecked(),
-            "autonomy_level": self.autonomy_level.currentText(),
-            "work_mode": self.default_work_mode.currentText(),
-            "max_autonomous_phases": self.max_autonomous_phases.value(),
-            "max_bg_jobs": self.max_bg_jobs.value(),
-            "run_budget_hours": self.run_budget_hours.value(),
-            "max_continuations": self.max_continuations.value(),
-            "stall_limit": self.stall_limit.value(),
-            "keep_backups": self.keep_backups.value(),
-            "notify_sound": self.notify_sound.isChecked(),
-            "debug": self.debug.isChecked(),
-        })
-
-        write_json(SETTINGS_FILE, self.settings)
-        self.changed.emit(self.settings)
-        self.accept()
-
-    def remove_all_data(self):
-        first = QMessageBox.warning(
-            self, "Remove all Talven data?",
-            "This permanently removes Talven's local chats, memories, settings, task history, playbooks, project briefs, and audit history. Your projects and models are not affected.",
-            QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if first != QMessageBox.StandardButton.Yes:
-            return
-        phrase, ok = QInputDialog.getText(self, "Final confirmation", "Type ERASE TALVEN DATA to continue:")
-        if not ok or phrase.strip() != "ERASE TALVEN DATA":
-            QMessageBox.information(self, "Data kept", "Talven data was not removed.")
-            return
-        try:
-            DATA.mkdir(parents=True, exist_ok=True)
-            from src.core.user_data import erase_talven_state
-            result = erase_talven_state(DATA)
-            if result["errors"]:
-                QMessageBox.critical(
-                    self, "Some data could not be removed",
-                    "Talven removed what it could, but these items were locked:\n\n" + "\n".join(result["errors"]),
-                )
-                return
-            # Reset in-memory state immediately so the wipe is visible even
-            # before the restart — then quit for real, not just close.
-            try:
-                parent = self.parent()
-                if parent is not None and hasattr(parent, "conversations"):
-                    parent.conversations = []
-                    parent.memory = []
-                    try:
-                        parent.refresh_all()
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            preserved = "\n\nPreserved: data\\projects (project content is never treated as Talven application data)." if result["skipped"] else ""
-            QMessageBox.information(self, "Talven data removed", "Talven's local data was removed. Talven will now close; reopen it to start fresh." + preserved)
-            try:
-                from PyQt6.QtWidgets import QApplication
-                QApplication.instance().quit()
-            except Exception:
-                pass
-            try:
-                if self.parent():
-                    self.parent().close()
-                else:
-                    self.close()
-            except Exception:
-                pass
-        except OSError as exc:
-            QMessageBox.critical(self, "Could not remove data", str(exc))
-
+# Settings screen rebuilt in src/gui/ui/settings_dialog.py (Section 19.2).
+# The class keeps the legacy field names, `changed` signal, save() and
+# remove_all_data() so existing controller code and tests keep working.
+from .ui.settings_dialog import SettingsDialog as SettingsDialog
 
 class QDoubleSpinBoxCompat(QSpinBox):
     def __init__(self, parent=None):
@@ -1953,6 +1334,9 @@ class TalvenWindow(QMainWindow):
                 "close_to_tray": False,
                 "tray_enabled": False,
                 "keep_engine_running": False,
+                "display_name": "",
+                "reduce_motion": False,
+                "sidebar_collapsed": False,
             },
         )
         # Regenerate a missing settings file (e.g. after "remove all data")
@@ -1990,6 +1374,8 @@ class TalvenWindow(QMainWindow):
                 "quick_prompt_shortcut": "Ctrl+Alt+Space",
                 "default_image_preset": "icon", "recall_limit": 10,
                 "max_tree_depth": 4, "max_bg_jobs": 5, "debug": False,
+                "display_name": "", "reduce_motion": False,
+                "sidebar_collapsed": False,
             }
             changed = False
             for key, value in _defaults.items():
@@ -2065,6 +1451,10 @@ class TalvenWindow(QMainWindow):
         self.apply_theme()
         self.install_shortcuts()
         self.refresh_all()
+        try:
+            self._ui_pages.update_welcome(self)
+        except Exception:
+            pass
 
         # The notification area and the system-wide quick prompt are optional;
         # both degrade to no-ops when the platform cannot provide them.
@@ -2708,6 +2098,14 @@ class TalvenWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_ui(self):
+        # Rebuilt presentation layer (Section 19): integrated shell and
+        # pages come from src/gui/ui using the shared design system.
+        from .ui import pages as ui_pages
+        from .ui import shell as ui_shell
+        self._ui_pages = ui_pages
+        self._ui_shell = ui_shell
+        self._nav_sections = []
+
         central = QWidget()
         central.setObjectName("Root")
         self.setCentralWidget(central)
@@ -2730,10 +2128,9 @@ class TalvenWindow(QMainWindow):
         self.stack = QStackedWidget()
         body.addWidget(self.stack, 1)
 
+        # Hidden-by-default overlay drawer: it never squeezes the workspace.
         self.inspector = self.build_inspector()
-        body.addWidget(self.inspector)
-        # Project details are useful when requested, but should not permanently
-        # steal a quarter of the working area from a chat or code task.
+        self.inspector.setParent(self)
         self.inspector.hide()
 
         self.home_page = self.build_home()
@@ -2791,290 +2188,13 @@ class TalvenWindow(QMainWindow):
             pass
 
     def build_header(self):
-        frame = QFrame()
-        frame.setObjectName("Header")
-
-        layout = QHBoxLayout(frame)
-        layout.setContentsMargins(18, 0, 14, 0)
-
-        mark = QLabel()
-        mark.setObjectName("BrandMark")
-        if ICON.exists():
-            mark.setPixmap(QIcon(str(ICON)).pixmap(QSize(26, 26)))
-        mark.setFixedSize(30, 30)
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(mark)
-
-        brand = QLabel("Talven")
-        brand.setObjectName("Brand")
-        layout.addWidget(brand)
-
-        product = QLabel("LOCAL DEVELOPMENT WORKSPACE")
-        product.setObjectName("BrandSub")
-        layout.addWidget(product)
-
-        layout.addStretch()
-
-        self.ai_status = QLabel("Connecting")
-        self.ai_status.setObjectName("AIStatus")
-        layout.addWidget(self.ai_status)
-
-        project = QToolButton()
-        project.setText(self.project_path.name)
-        project.setToolTip("Change active project")
-        project.clicked.connect(self.choose_project)
-        project.setObjectName("HeaderProject")
-        layout.addWidget(project)
-        self.header_project = project
-
-        palette = QToolButton()
-        palette.setText("⌘")
-        palette.setToolTip("Command palette (Ctrl+K)")
-        palette.clicked.connect(self.command_palette)
-        palette.setObjectName("HeaderButton")
-        layout.addWidget(palette)
-
-        self.sidebar_toggle = QToolButton()
-        self.sidebar_toggle.setText("☰")
-        self.sidebar_toggle.setToolTip("Toggle sidebar (Ctrl+[)")
-        self.sidebar_toggle.clicked.connect(self.toggle_sidebar)
-        self.sidebar_toggle.setObjectName("HeaderButton")
-        layout.addWidget(self.sidebar_toggle)
-
-        # Inspector toggle
-        self.inspector_toggle = QToolButton()
-        self.inspector_toggle.setText("Details")
-        self.inspector_toggle.setToolTip("Show project details (Ctrl+])")
-        self.inspector_toggle.clicked.connect(self.toggle_inspector)
-        self.inspector_toggle.setObjectName("HeaderButton")
-        layout.addWidget(self.inspector_toggle)
-
-        settings_btn = QToolButton()
-        settings_btn.setText("⚙")
-        settings_btn.setToolTip("Settings")
-        settings_btn.clicked.connect(self.open_settings)
-        settings_btn.setObjectName("HeaderButton")
-        layout.addWidget(settings_btn)
-
-        return frame
+        return self._ui_shell.build_top_bar(self)
 
     def build_sidebar(self):
-        frame = QFrame()
-        frame.setObjectName("Sidebar")
-        frame.setFixedWidth(212)
-
-        layout = QVBoxLayout(frame)
-        layout.setContentsMargins(12, 14, 12, 14)
-        layout.setSpacing(4)
-
-        new_btn = QPushButton("+  New chat")
-        new_btn.setObjectName("NewChatButton")
-        new_btn.clicked.connect(self.new_chat)
-        layout.addWidget(new_btn)
-
-        self.nav_buttons = []
-
-        # Talven is an autonomous AI platform, not a chatbot: the
-        # navigation exposes operations (tasks, agents, models, health)
-        # alongside conversation. Indices match the page stack order.
-        groups = [
-            ("OPERATE", [("Home", 0), ("Chat", 1), ("Tasks", 2)]),
-            ("BUILD", [("Projects", 3), ("Memory", 4), ("Tools", 5), ("Artifacts", 6)]),
-            ("SYSTEM", [("Agents", 7), ("Models", 8), ("Health", 9), ("Activity", 10)]),
-        ]
-
-        for heading, items in groups:
-            section = QLabel(heading)
-            section.setObjectName("NavSection")
-            layout.addWidget(section)
-            for text, index in items:
-                button = QPushButton(text)
-                button.setObjectName("NavButton")
-                button.setProperty("page_index", index)
-                button.clicked.connect(
-                    lambda checked=False, i=index:
-                    self.navigate(i)
-                )
-                layout.addWidget(button)
-                self.nav_buttons.append(button)
-
-        settings_nav = QPushButton("Settings")
-        settings_nav.setObjectName("NavButton")
-        settings_nav.clicked.connect(self.open_settings)
-        layout.addWidget(settings_nav)
-
-        layout.addStretch()
-
-        self.sidebar_ai = QFrame()
-        self.sidebar_ai.setObjectName("SidebarCard")
-        sl = QVBoxLayout(self.sidebar_ai)
-        sl.setContentsMargins(12, 10, 12, 10)
-        lbl = QLabel("LOCAL AI")
-        lbl.setObjectName("SmallLabel")
-        sl.addWidget(lbl)
-        self.sidebar_model_status = QLabel("Checking connection…")
-        self.sidebar_model_status.setObjectName("Muted")
-        self.sidebar_model_status.setWordWrap(True)
-        sl.addWidget(self.sidebar_model_status)
-        layout.addWidget(self.sidebar_ai)
-
-        return frame
+        return self._ui_shell.build_sidebar(self)
 
     def build_inspector(self):
-        frame = QFrame()
-        frame.setObjectName("Inspector")
-        frame.setFixedWidth(285)
-
-        outer = QVBoxLayout(frame)
-        outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setObjectName("ChatScroll")
-        scroll.setWidgetResizable(True)
-        content = QWidget()
-        scroll.setWidget(content)
-        outer.addWidget(scroll)
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(16, 18, 16, 18)
-        layout.setSpacing(12)
-
-        title = QLabel("Agent Control Center")
-        title.setObjectName("PanelTitle")
-        layout.addWidget(title)
-
-        project_card = QFrame()
-        project_card.setObjectName("InfoCard")
-        pl = QVBoxLayout(project_card)
-
-        self.inspector_project = QLabel(self.project_path.name)
-        self.inspector_project.setObjectName("CardTitle")
-        self.inspector_project.setWordWrap(True)
-
-        pl.addWidget(self.inspector_project)
-
-        self.inspector_path = QLabel(str(self.project_path))
-        self.inspector_path.setObjectName("Muted")
-        self.inspector_path.setWordWrap(True)
-
-        pl.addWidget(self.inspector_path)
-
-        change = QPushButton("Change project")
-        change.clicked.connect(self.choose_project)
-        pl.addWidget(change)
-
-        layout.addWidget(project_card)
-
-        ai_card = QFrame()
-        ai_card.setObjectName("InfoCard")
-        al = QVBoxLayout(ai_card)
-
-        label = QLabel("AI ENGINE")
-        label.setObjectName("SmallLabel")
-        al.addWidget(label)
-
-        self.inspector_ai = QLabel("Connecting...")
-        self.inspector_ai.setObjectName("CardTitle")
-        al.addWidget(self.inspector_ai)
-
-        self.inspector_endpoint = QLabel(API_BASE)
-        self.inspector_endpoint.setObjectName("Muted")
-        self.inspector_endpoint.setWordWrap(True)
-        al.addWidget(self.inspector_endpoint)
-
-        layout.addWidget(ai_card)
-
-        # A compact operational surface: observable state, not hidden model
-        # reasoning. These views update while the chat is running.
-        control_tabs = QTabWidget()
-        control_tabs.setObjectName("InspectorTabs")
-        state_tab = QWidget(); state_layout = QVBoxLayout(state_tab)
-        self.inspector_state = QTextEdit(); self.inspector_state.setReadOnly(True)
-        self.inspector_state.setObjectName("TerminalOutput")
-        state_layout.addWidget(self.inspector_state)
-        control_tabs.addTab(state_tab, "State")
-        timeline_tab = QWidget(); timeline_layout = QVBoxLayout(timeline_tab)
-        self.inspector_timeline = QTextEdit(); self.inspector_timeline.setReadOnly(True)
-        self.inspector_timeline.setObjectName("TerminalOutput")
-        timeline_layout.addWidget(self.inspector_timeline)
-        control_tabs.addTab(timeline_tab, "Timeline")
-        evidence_tab = QWidget(); evidence_layout = QVBoxLayout(evidence_tab)
-        self.inspector_evidence = QTextEdit(); self.inspector_evidence.setReadOnly(True)
-        self.inspector_evidence.setObjectName("TerminalOutput")
-        evidence_layout.addWidget(self.inspector_evidence)
-        control_tabs.addTab(evidence_tab, "Evidence")
-        control_tabs.setMinimumHeight(235)
-        layout.addWidget(control_tabs)
-
-        activity_card = QFrame()
-        activity_card.setObjectName("InfoCard")
-        vl = QVBoxLayout(activity_card)
-
-        label = QLabel("CURRENT ACTIVITY")
-        label.setObjectName("SmallLabel")
-        vl.addWidget(label)
-
-        self.activity_now = QLabel("Idle")
-        self.activity_now.setObjectName("CardTitle")
-        vl.addWidget(self.activity_now)
-
-        layout.addWidget(activity_card)
-
-        # Live run telemetry: what the visible chat's agent is doing right
-        # now — operation, elapsed, iteration, tools, files, mission.
-        run_card = QFrame()
-        run_card.setObjectName("InfoCard")
-        rl = QVBoxLayout(run_card)
-
-        run_label = QLabel("LIVE RUN")
-        run_label.setObjectName("SmallLabel")
-        rl.addWidget(run_label)
-
-        self.inspector_run = QLabel("Idle — no run in this chat")
-        self.inspector_run.setObjectName("CardTitle")
-        self.inspector_run.setWordWrap(True)
-        rl.addWidget(self.inspector_run)
-
-        self.inspector_run_detail = QLabel("")
-        self.inspector_run_detail.setObjectName("Muted")
-        self.inspector_run_detail.setWordWrap(True)
-        rl.addWidget(self.inspector_run_detail)
-
-        layout.addWidget(run_card)
-
-        # All live runs across chats, so background work stays visible.
-        runs_card = QFrame()
-        runs_card.setObjectName("InfoCard")
-        rsl = QVBoxLayout(runs_card)
-
-        runs_label = QLabel("ALL RUNS")
-        runs_label.setObjectName("SmallLabel")
-        rsl.addWidget(runs_label)
-
-        self.inspector_runs = QLabel("None running")
-        self.inspector_runs.setObjectName("Muted")
-        self.inspector_runs.setWordWrap(True)
-        rsl.addWidget(self.inspector_runs)
-
-        layout.addWidget(runs_card)
-
-        telemetry_card = QFrame()
-        telemetry_card.setObjectName("InfoCard")
-        tl = QVBoxLayout(telemetry_card)
-        telemetry_label = QLabel("LIVE PERFORMANCE")
-        telemetry_label.setObjectName("SmallLabel")
-        tl.addWidget(telemetry_label)
-        self.inspector_runtime = QLabel("Measuring…")
-        self.inspector_runtime.setObjectName("CardTitle")
-        self.inspector_runtime.setWordWrap(True)
-        tl.addWidget(self.inspector_runtime)
-        self.inspector_runtime_detail = QLabel("Updates every 5 seconds")
-        self.inspector_runtime_detail.setObjectName("Muted")
-        self.inspector_runtime_detail.setWordWrap(True)
-        tl.addWidget(self.inspector_runtime_detail)
-        layout.addWidget(telemetry_card)
-
-        layout.addStretch()
-
-        return frame
+        return self._ui_shell.build_inspector(self)
 
     def _refresh_inspector_runs(self):
         """Refresh the inspector run cards (called every elapsed tick)."""
@@ -3524,71 +2644,7 @@ class TalvenWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_home(self):
-        # Command center: "What is Talven doing right now?" in 5 seconds.
-        # No hero marketing — operational awareness only.
-        page = QWidget()
-
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(28, 22, 28, 22)
-        outer.setSpacing(14)
-
-        self._page_header(
-            outer, "Command Center",
-            "Live operational status across tasks, models, memory, and tools.",
-            actions=[
-                ("+ New task", self._go_new_task, False),
-                ("+ New chat", self.new_chat, False),
-                ("Open project", self.choose_project, True),
-            ],
-        )
-
-        cards = QGridLayout()
-        cards.setSpacing(12)
-
-        self.home_health_card = self.make_stat_card("SYSTEM HEALTH", "—", "Self-audit score")
-        self.home_tasks_card = self.make_stat_card("RUNNING TASKS", "0", "Active right now")
-        self.home_model_card = self.make_stat_card("ACTIVE MODEL", "—", "Inference engine")
-        self.home_alerts_card = self.make_stat_card("ALERTS", "0", "Critical issues")
-
-        self.home_ai_card = self.make_stat_card("AI ENGINE", "Connecting...", "Local model server")
-        self.home_project_card = self.make_stat_card("PROJECT", self.project_path.name, "Current workspace")
-        self.home_chats_card = self.make_stat_card("CONVERSATIONS", str(len(self.conversations)), "Saved locally")
-        self.home_memory_card = self.make_stat_card("MEMORY", str(len(self.memory)), "Persistent entries")
-
-        for i, card in enumerate((self.home_health_card, self.home_tasks_card,
-                                  self.home_model_card, self.home_alerts_card)):
-            cards.addWidget(card, 0, i)
-        for i, card in enumerate((self.home_ai_card, self.home_project_card,
-                                  self.home_chats_card, self.home_memory_card)):
-            cards.addWidget(card, 1, i)
-        outer.addLayout(cards)
-
-        cols = QHBoxLayout()
-        cols.setSpacing(12)
-
-        left_box = QVBoxLayout()
-        left_title = QLabel("Recent activity")
-        left_title.setObjectName("SectionTitle")
-        left_box.addWidget(left_title)
-        self.home_activity_list = QListWidget()
-        self.home_activity_list.setObjectName("RecentList")
-        self.home_activity_list.setMaximumHeight(220)
-        left_box.addWidget(self.home_activity_list)
-        cols.addLayout(left_box, 1)
-
-        right_box = QVBoxLayout()
-        right_title = QLabel("Recent outputs")
-        right_title.setObjectName("SectionTitle")
-        right_box.addWidget(right_title)
-        self.home_outputs_list = QListWidget()
-        self.home_outputs_list.setObjectName("RecentList")
-        self.home_outputs_list.setMaximumHeight(220)
-        right_box.addWidget(self.home_outputs_list)
-        cols.addLayout(right_box, 1)
-
-        outer.addLayout(cols, 1)
-
-        return page
+        return self._ui_pages.build_home(self)
 
     def _go_new_task(self):
         self.navigate(2)
@@ -3696,63 +2752,7 @@ class TalvenWindow(QMainWindow):
                        "Completed": "completed", "Failed": "failed"}
 
     def build_tasks(self):
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(28, 22, 28, 22)
-        outer.setSpacing(12)
-
-        self._page_header(
-            outer, "Tasks",
-            "Running, queued, completed, and failed work — with inspection and history.",
-            actions=[("Chores…", self.manage_chores, False),
-                     ("Refresh", self.refresh_tasks, False)],
-        )
-
-        # ── New task ──
-        new_row = QHBoxLayout()
-        self.task_title_input = QLineEdit()
-        self.task_title_input.setPlaceholderText("New task title…")
-        new_row.addWidget(self.task_title_input, 2)
-        self.task_desc_input = QLineEdit()
-        self.task_desc_input.setPlaceholderText("Description (optional)…")
-        new_row.addWidget(self.task_desc_input, 3)
-        self.task_priority_input = QComboBox()
-        self.task_priority_input.addItems(["1", "2", "3", "4", "5"])
-        self.task_priority_input.setCurrentText("3")
-        new_row.addWidget(self.task_priority_input)
-        create_btn = QPushButton("+ Create task")
-        create_btn.setObjectName("PrimaryButton")
-        create_btn.clicked.connect(self.create_task_from_ui)
-        new_row.addWidget(create_btn)
-        outer.addLayout(new_row)
-
-        # ── Filters ──
-        filter_row = QHBoxLayout()
-        self.tasks_filter = QComboBox()
-        self.tasks_filter.addItems(self.TASK_STATUSES)
-        self.tasks_filter.setCurrentText(getattr(self, "_tasks_filter", "All"))
-        self.tasks_filter.currentTextChanged.connect(self._on_tasks_filter)
-        filter_row.addWidget(self.tasks_filter)
-        self.tasks_search = QLineEdit()
-        self.tasks_search.setPlaceholderText("Filter tasks…")
-        self.tasks_search.textChanged.connect(self._on_tasks_filter)
-        filter_row.addWidget(self.tasks_search, 1)
-        self.tasks_count_label = QLabel("")
-        self.tasks_count_label.setObjectName("Muted")
-        filter_row.addWidget(self.tasks_count_label)
-        outer.addLayout(filter_row)
-
-        self.tasks_scroll = QScrollArea()
-        self.tasks_scroll.setWidgetResizable(True)
-        self.tasks_scroll.setObjectName("ChatScroll")
-        self.tasks_container = QWidget()
-        self.tasks_layout = QVBoxLayout(self.tasks_container)
-        self.tasks_layout.setContentsMargins(0, 0, 0, 0)
-        self.tasks_layout.setSpacing(8)
-        self.tasks_scroll.setWidget(self.tasks_container)
-        outer.addWidget(self.tasks_scroll, 1)
-
-        return page
+        return self._ui_pages.build_tasks(self)
 
     def _on_tasks_filter(self, *_args):
         try:
@@ -3980,322 +2980,15 @@ class TalvenWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_chat(self):
-        page = QWidget()
-
-        root = QHBoxLayout(page)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        left = QFrame()
-        left.setObjectName("ChatListPanel")
-        left.setFixedWidth(238)
-
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(12, 14, 12, 14)
-
-        top = QHBoxLayout()
-
-        title = QLabel("Chats")
-        title.setObjectName("PanelTitle")
-        top.addWidget(title)
-
-        self.chat_count = QLabel("")
-        self.chat_count.setObjectName("Muted")
-        top.addWidget(self.chat_count)
-
-        top.addStretch()
-
-        clear_all = QToolButton()
-        clear_all.setText("🗑")
-        clear_all.setToolTip("Delete ALL conversations (asks first)")
-        clear_all.setObjectName("DangerAction")
-        clear_all.setFixedSize(34, 34)
-        clear_all.clicked.connect(self.delete_all_chats)
-        top.addWidget(clear_all)
-
-        plus = QPushButton("+")
-        plus.setFixedSize(34, 34)
-        plus.clicked.connect(self.new_chat)
-        top.addWidget(plus)
-
-        ll.addLayout(top)
-
-        self.chat_search = QLineEdit()
-        self.chat_search.setPlaceholderText("Search conversations...")
-        self.chat_search.textChanged.connect(
-            self.refresh_chat_list
-        )
-        ll.addWidget(self.chat_search)
-
-        self.chat_list = QListWidget()
-        self.chat_list.setObjectName("ConversationList")
-        self.chat_list.itemClicked.connect(
-            self.select_conversation
-        )
-        ll.addWidget(self.chat_list, 1)
-
-        root.addWidget(left)
-
-        conversation = QFrame()
-        conversation.setObjectName("ConversationPanel")
-
-        cl = QVBoxLayout(conversation)
-        cl.setContentsMargins(24, 18, 24, 18)
-        cl.setSpacing(10)
-
-        title_row = QHBoxLayout()
-
-        self.chat_title = QLabel("New conversation")
-        self.chat_title.setObjectName("ConversationTitle")
-        self.chat_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        title_row.addWidget(self.chat_title, 1)
-
-        # Command-center visibility: which model is answering.
-        self.chat_model_label = QLabel("model: …")
-        self.chat_model_label.setObjectName("ToolStatus")
-        title_row.addWidget(self.chat_model_label)
-
-        task_btn = QToolButton()
-        task_btn.setText("+ Task")
-        task_btn.setToolTip("Create a task from the composer text (or the last message)")
-        task_btn.clicked.connect(self.create_task_from_chat)
-        task_btn.setObjectName("ChatAction")
-        title_row.addWidget(task_btn)
-
-        self.auto_read_button = QToolButton()
-        self.auto_read_button.setText("🔊")
-        self.auto_read_button.setCheckable(True)
-        self.auto_read_button.setChecked(bool(self.settings.get("auto_read", False)))
-        self.auto_read_button.setToolTip("Read replies aloud automatically")
-        self.auto_read_button.setObjectName("ChatAction")
-        self.auto_read_button.clicked.connect(self.toggle_auto_read)
-        title_row.addWidget(self.auto_read_button)
-
-        copy_btn = QToolButton()
-        copy_btn.setText("Copy")
-        copy_btn.setToolTip("Copy full conversation as plain text")
-        copy_btn.clicked.connect(self.copy_chat)
-        copy_btn.setObjectName("ChatAction")
-        title_row.addWidget(copy_btn)
-
-        export_btn = QToolButton()
-        export_btn.setText("Export")
-        export_btn.setToolTip("Export conversation as Markdown file")
-        export_btn.clicked.connect(self.export_conversation)
-        export_btn.setObjectName("ChatAction")
-        title_row.addWidget(export_btn)
-
-        rename = QToolButton()
-        rename.setText("Rename")
-        rename.clicked.connect(self.rename_chat)
-        rename.setObjectName("ChatAction")
-        title_row.addWidget(rename)
-
-        delete = QToolButton()
-        delete.setText("Delete")
-        delete.clicked.connect(self.delete_chat)
-        delete.setObjectName("DangerAction")
-        title_row.addWidget(delete)
-
-        popout = QToolButton()
-        popout.setText("🗗")
-        popout.setToolTip("Open this chat in its own window")
-        popout.clicked.connect(self.pop_out_chat)
-        popout.setObjectName("ChatAction")
-        title_row.addWidget(popout)
-
-        cl.addLayout(title_row)
-
-        # Context indicators: project, mode, memory, tools.
-        self.chat_context = QLabel("")
-        self.chat_context.setObjectName("Muted")
-        self.chat_context.setWordWrap(True)
-        cl.addWidget(self.chat_context)
-
-        self.chat_scroll = QScrollArea()
-        self.chat_scroll.setWidgetResizable(True)
-        self.chat_scroll.setObjectName("ChatScroll")
-
-        self.chat_content = QWidget()
-        self.chat_layout = QVBoxLayout(self.chat_content)
-        self.chat_layout.setContentsMargins(20, 20, 20, 20)
-        self.chat_layout.setSpacing(12)
-        self.chat_layout.addStretch()
-
-        self.chat_scroll.setWidget(self.chat_content)
-
-        cl.addWidget(self.chat_scroll, 1)
-
-        # Feature 11: jump-to-bottom button
-        self.jump_btn = QPushButton("Latest", self.chat_scroll)
-        self.jump_btn.setObjectName("JumpButton")
-        self.jump_btn.setFixedSize(80, 28)
-        self.jump_btn.clicked.connect(self.scroll_chat_bottom)
-        self.jump_btn.hide()
-        def _on_scroll_val(value):
-            bar = self.chat_scroll.verticalScrollBar()
-            show = value < bar.maximum() - 60 and bar.maximum() > 100
-            self.jump_btn.setVisible(show)
-            if show:
-                self.jump_btn.move(
-                    self.chat_scroll.width() - 90,
-                    self.chat_scroll.height() - 44,
-                )
-        self.chat_scroll.verticalScrollBar().valueChanged.connect(_on_scroll_val)
-
-        # ── Elite Mode banner ─────────────────────────────────────────
-        self.elite_banner = QLabel("⚡ ELITE MODE ⚡")
-        self.elite_banner.setObjectName("EliteBanner")
-        self.elite_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.elite_banner.setVisible(False)
-        cl.addWidget(self.elite_banner)
-
-        composer = QFrame()
-        composer.setObjectName("Composer")
-
-        compose_layout = QVBoxLayout(composer)
-        compose_layout.setContentsMargins(12, 8, 12, 8)
-        compose_layout.setSpacing(6)
-
-        # Row 0: attachment chips, each with its own remove button.
-        # Hidden entirely when there is nothing attached.
-        self.chips_container = QWidget()
-        self.chips_row = QHBoxLayout(self.chips_container)
-        self.chips_row.setContentsMargins(0, 0, 0, 0)
-        self.chips_row.setSpacing(6)
-        self.chips_container.setVisible(False)
-        compose_layout.addWidget(self.chips_container)
-
-        # Row 1: input + send side by side.
-        input_row = QHBoxLayout()
-        input_row.setSpacing(8)
-
-        self.input = QTextEdit()
-        self.input.setPlaceholderText(
-            "Ask Talven anything about your project..."
-        )
-        self.input.setMinimumHeight(64)
-        self.input.setMaximumHeight(140)
-        self.input.installEventFilter(self)
-        input_row.addWidget(self.input, 1)
-
-        self.send_button = QToolButton()
-        self.send_button.setText("➤")
-        self.send_button.setObjectName("PrimaryButton")
-        self.send_button.setToolTip("Send message (Ctrl+Enter)")
-        self.send_button.setFixedSize(44, 44)
-        self.send_button.clicked.connect(self.send_message)
-        input_row.addWidget(
-            self.send_button, 0, Qt.AlignmentFlag.AlignBottom)
-
-        compose_layout.addLayout(input_row)
-
-        # Row 2: compact toolbar — one attach button, mode, stop.
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(6)
-
-        def _tool_button(text, tooltip, object_name="ComposerAction"):
-            btn = QToolButton()
-            btn.setText(text)
-            btn.setObjectName(object_name)
-            btn.setToolTip(tooltip)
-            btn.setFixedHeight(30)
-            return btn
-
-        attach_btn = _tool_button("📎 Attach", "Attach files or a folder as read-only context")
-        attach_menu = QMenu(attach_btn)
-        files_action = attach_menu.addAction("Attach files…")
-        files_action.triggered.connect(self.attach_files)
-        folder_action = attach_menu.addAction("Attach folder…")
-        folder_action.triggered.connect(self.attach_folder)
-        attach_btn.setMenu(attach_menu)
-        attach_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        toolbar.addWidget(attach_btn)
-
-        capture_btn = _tool_button("📷", "Screenshot the foreground window into this chat")
-        capture_btn.clicked.connect(self.capture_window_to_chat)
-        toolbar.addWidget(capture_btn)
-
-        self.mode_button = _tool_button("Dev", "Toggle between Developer and Chatbot mode", "ModeButton")
-        self.mode_button.setCheckable(True)
-        self.mode_button.setChecked(False)
-        self.mode_button.clicked.connect(self.toggle_mode)
-        toolbar.addWidget(self.mode_button)
-
-        self.work_mode_selector = QComboBox()
-        self.work_mode_selector.addItems(["Ask", "Plan", "Build", "Review", "Uncensored"])
-        default_work_mode = self.settings.get("work_mode", "")
-        if default_work_mode not in {"Ask", "Plan", "Build", "Review", "Uncensored"}:
-            default_work_mode = {"Read-only": "Ask", "Balanced": "Plan", "Full project": "Build"}.get(
-                self.settings.get("autonomy_level"), "Build")
-        self.work_mode_selector.setCurrentText(default_work_mode)
-        self.work_mode_selector.setToolTip(
-            "Ask explains, Plan researches without edits, Build works autonomously, "
-            "Review inspects changes, Uncensored combines all four capabilities with "
-            "direct answers (still requires approval to write or run commands)."
-        )
-        self.work_mode_selector.setMaximumWidth(130)
-        toolbar.addWidget(self.work_mode_selector)
-
-        self.coding_workflow_selector = QComboBox()
-        self.coding_workflow_selector.addItems(["Auto", "Sprint", "Project", "Mission"])
-        saved_workflow = self.settings.get("coding_workflow", "Auto")
-        self.coding_workflow_selector.setCurrentText(
-            saved_workflow if saved_workflow in {"Auto", "Sprint", "Project", "Mission"} else "Auto"
-        )
-        self.coding_workflow_selector.setToolTip(
-            "Coding workflow: Auto chooses by request scope; Sprint writes a bounded feature directly; "
-            "Project reads relevant existing code first; Mission enables long autonomous task planning."
-        )
-        self.coding_workflow_selector.setMaximumWidth(105)
-        toolbar.addWidget(self.coding_workflow_selector)
-
-        # Mode controls permissions; profile controls the local-model budget.
-        self.model_profile_selector = QComboBox()
-        self.model_profile_selector.addItem("Quick", "quick")
-        self.model_profile_selector.addItem("Balanced", "balanced")
-        self.model_profile_selector.addItem("Coding", "coding")
-        self.model_profile_selector.addItem("Low-RAM", "low_ram")
-        saved_profile = self.settings.get("model_profile", "balanced")
-        profile_index = self.model_profile_selector.findData(saved_profile)
-        self.model_profile_selector.setCurrentIndex(max(profile_index, 0))
-        self.model_profile_selector.setToolTip(
-            "Local model profile. Response budget applies now; context and threads apply after server restart."
-        )
-        self.model_profile_selector.setMaximumWidth(105)
-        toolbar.addWidget(self.model_profile_selector)
-
-        self.model_role_selector = QComboBox()
-        self.model_role_selector.addItem("Coding", "coding")
-        self.model_role_selector.addItem("Reasoning", "reasoning")
-        saved_role = self.settings.get("chat_model_role", "coding")
-        self.model_role_selector.setCurrentIndex(max(self.model_role_selector.findData(saved_role), 0))
-        self.model_role_selector.setToolTip(
-            "Coding uses Talven's Qwen endpoint. Reasoning uses Phi-4 only after its Models card reports READY."
-        )
-        self.model_role_selector.setMaximumWidth(105)
-        toolbar.addWidget(self.model_role_selector)
-
-        toolbar.addStretch()
-
-        self.perf_label = QLabel("")
-        self.perf_label.setObjectName("Muted")
-        self.perf_label.setToolTip("Last turn: total time, tokens, tokens/sec")
-        toolbar.addWidget(self.perf_label)
-
-        self.stop_button = _tool_button("■ Stop", "Stop generation")
-        self.stop_button.setEnabled(False)
-        # The stop button only appears while the visible chat runs.
-        self.stop_button.setVisible(False)
-        self.stop_button.clicked.connect(self.stop_generation)
-        toolbar.addWidget(self.stop_button)
-
-        compose_layout.addLayout(toolbar)
-
-        cl.addWidget(composer)
-
-        root.addWidget(conversation, 1)
-
+        page = self._ui_pages.build_chat(self)
+        # Composer controls are used directly by controller methods/tests.
+        composer = getattr(self, "composer", None)
+        if composer is not None:
+            self.input = composer.input
+            self.send_button = composer.send_button
+            self.stop_button = composer.stop_button
+            self.chips_container = composer.chips_container
+            self.chips_row = composer.chips_row
         return page
 
     def update_elite_banner(self, active: bool) -> None:
@@ -4304,7 +2997,7 @@ class TalvenWindow(QMainWindow):
             self.elite_banner.setVisible(bool(active))
 
     def eventFilter(self, obj, event):
-        if obj is self.input:
+        if obj is getattr(self, "input", None):
             if event.type() == event.Type.KeyPress:
                 key = event.key()
                 mods = event.modifiers()
@@ -4335,136 +3028,7 @@ class TalvenWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_projects(self):
-        # Projects as first-class objects: cards with live stats plus a
-        # detail view (Overview / Files / Tasks / Memories / Outputs /
-        # Activity) for the current project. Never an empty white panel.
-        page = QWidget()
-
-        root = QVBoxLayout(page)
-        root.setContentsMargins(28, 22, 28, 22)
-        root.setSpacing(12)
-
-        self._page_header(
-            root, "Projects",
-            "Every known workspace with health, activity, and detail views.",
-            actions=[
-                ("Open project", self.choose_project, False),
-                ("New from template", self.new_from_template, True),
-            ],
-        )
-
-        cards_title = QLabel("Known projects")
-        cards_title.setObjectName("SectionTitle")
-        root.addWidget(cards_title)
-
-        self.project_cards_scroll = QScrollArea()
-        self.project_cards_scroll.setWidgetResizable(True)
-        self.project_cards_scroll.setObjectName("ChatScroll")
-        self.project_cards_scroll.setMaximumHeight(210)
-        self.project_cards_container = QWidget()
-        self.project_cards_layout = QHBoxLayout(self.project_cards_container)
-        self.project_cards_layout.setContentsMargins(0, 0, 0, 0)
-        self.project_cards_layout.setSpacing(12)
-        self.project_cards_scroll.setWidget(self.project_cards_container)
-        root.addWidget(self.project_cards_scroll)
-
-        detail_title = QLabel("Current project")
-        detail_title.setObjectName("SectionTitle")
-        root.addWidget(detail_title)
-
-        self.project_tabs = QTabWidget()
-        root.addWidget(self.project_tabs, 1)
-
-        # Overview tab
-        overview_tab = QWidget()
-        overview_layout = QVBoxLayout(overview_tab)
-        self.project_overview = QTextBrowser()
-        self.project_overview.setObjectName("MessageText")
-        overview_layout.addWidget(self.project_overview)
-        self.project_tabs.addTab(overview_tab, "Overview")
-
-        # Files tab (existing explorer + preview, preserved)
-        files_tab = QWidget()
-        files_root = QHBoxLayout(files_tab)
-        files_root.setContentsMargins(0, 0, 0, 0)
-        files_root.setSpacing(0)
-
-        explorer = QFrame()
-        explorer.setObjectName("ExplorerPanel")
-        explorer.setMinimumWidth(320)
-
-        el = QVBoxLayout(explorer)
-        el.setContentsMargins(16, 16, 16, 16)
-
-        title = QLabel("Project Explorer")
-        title.setObjectName("PanelTitle")
-        el.addWidget(title)
-
-        path = QLabel(str(self.project_path))
-        path.setObjectName("Muted")
-        path.setWordWrap(True)
-        el.addWidget(path)
-        self.project_label = path
-
-        self.project_tree = QTreeWidget()
-        self.project_tree.setHeaderHidden(True)
-        self.project_tree.itemClicked.connect(
-            self.preview_project_file
-        )
-        el.addWidget(self.project_tree, 1)
-
-        files_root.addWidget(explorer, 1)
-
-        preview = QFrame()
-        preview.setObjectName("PreviewPanel")
-
-        pl = QVBoxLayout(preview)
-        pl.setContentsMargins(18, 18, 18, 18)
-
-        self.preview_title = QLabel("File preview")
-        self.preview_title.setObjectName("PanelTitle")
-        pl.addWidget(self.preview_title)
-
-        self.preview = QTextBrowser()
-        self.preview.setObjectName("CodePreview")
-        pl.addWidget(self.preview, 1)
-
-        files_root.addWidget(preview, 2)
-        self.project_tabs.addTab(files_tab, "Files")
-
-        # Tasks tab
-        tasks_tab = QWidget()
-        tasks_layout = QVBoxLayout(tasks_tab)
-        self.project_tasks_list = QListWidget()
-        self.project_tasks_list.setObjectName("RecentList")
-        tasks_layout.addWidget(self.project_tasks_list)
-        self.project_tabs.addTab(tasks_tab, "Tasks")
-
-        # Memories tab
-        mem_tab = QWidget()
-        mem_layout = QVBoxLayout(mem_tab)
-        self.project_memory_list = QListWidget()
-        self.project_memory_list.setObjectName("RecentList")
-        mem_layout.addWidget(self.project_memory_list)
-        self.project_tabs.addTab(mem_tab, "Memories")
-
-        # Outputs tab
-        out_tab = QWidget()
-        out_layout = QVBoxLayout(out_tab)
-        self.project_outputs_list = QListWidget()
-        self.project_outputs_list.setObjectName("RecentList")
-        out_layout.addWidget(self.project_outputs_list)
-        self.project_tabs.addTab(out_tab, "Outputs")
-
-        # Activity tab
-        act_tab = QWidget()
-        act_layout = QVBoxLayout(act_tab)
-        self.project_activity_list = QListWidget()
-        self.project_activity_list.setObjectName("RecentList")
-        act_layout.addWidget(self.project_activity_list)
-        self.project_tabs.addTab(act_tab, "Activity")
-
-        return page
+        return self._ui_pages.build_projects(self)
 
     def refresh_projects(self):
         if not hasattr(self, "project_cards_layout"):
@@ -4659,55 +3223,7 @@ class TalvenWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_memory(self):
-        # Talven's brain: categories, search, filters, statistics,
-        # timestamps, and source tracking — an intelligence database.
-        page = QWidget()
-
-        root = QVBoxLayout(page)
-        root.setContentsMargins(28, 22, 28, 22)
-        root.setSpacing(12)
-
-        self._page_header(
-            root, "Memory",
-            "What Talven retains between conversations, organized by category.",
-            actions=[
-                ("+ Add memory", self.add_memory, True),
-                ("+ Learn URL", self.learn_url_dialog, False),
-                ("Refresh", self.refresh_memory, False),
-            ],
-        )
-
-        self.memory_stats = QLabel("")
-        self.memory_stats.setObjectName("Muted")
-        self.memory_stats.setWordWrap(True)
-        root.addWidget(self.memory_stats)
-
-        filter_row = QHBoxLayout()
-        self.memory_category = QComboBox()
-        self.memory_category.addItems(self.MEMORY_CATEGORIES)
-        self.memory_category.currentTextChanged.connect(self._on_memory_filter)
-        filter_row.addWidget(self.memory_category)
-        self.memory_search = QLineEdit()
-        self.memory_search.setPlaceholderText("Search memories…")
-        self.memory_search.textChanged.connect(self._on_memory_filter)
-        filter_row.addWidget(self.memory_search, 1)
-        root.addLayout(filter_row)
-
-        self.memory_list = QListWidget()
-        self.memory_list.setObjectName("MemoryList")
-        root.addWidget(self.memory_list, 1)
-
-        bottom = QHBoxLayout()
-        delete = QPushButton("Delete selected")
-        delete.clicked.connect(self.delete_memory)
-        bottom.addWidget(delete)
-        bottom.addStretch()
-        root.addLayout(bottom)
-
-        self._memory_view: list[dict] = []
-        self._memory_filter = "All"
-        self._memory_search_text = ""
-        return page
+        return self._ui_pages.build_memory(self)
 
     def learn_url_dialog(self):
         """One-click web learning: fetch → summarize → Knowledge memory."""
@@ -5114,48 +3630,7 @@ class TalvenWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_tools(self):
-        # Tool command center: categories, search, health, usage, permissions.
-        page = QWidget()
-
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(28, 22, 28, 22)
-        outer.setSpacing(12)
-
-        self._page_header(
-            outer, "Tools",
-            "Every capability available to the agent — health, usage, and permissions.",
-            actions=[("Refresh", self.refresh_tools, False)],
-        )
-
-        self.tools_summary = QLabel("")
-        self.tools_summary.setObjectName("Muted")
-        self.tools_summary.setWordWrap(True)
-        outer.addWidget(self.tools_summary)
-
-        filter_row = QHBoxLayout()
-        self.tools_category = QComboBox()
-        self.tools_category.addItems(["All", "read", "write", "execute", "control"])
-        self.tools_category.currentTextChanged.connect(self._on_tools_filter)
-        filter_row.addWidget(self.tools_category)
-        self.tools_search = QLineEdit()
-        self.tools_search.setPlaceholderText("Search tools…")
-        self.tools_search.textChanged.connect(self._on_tools_filter)
-        filter_row.addWidget(self.tools_search, 1)
-        outer.addLayout(filter_row)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setObjectName("ChatScroll")
-
-        self.tools_container = QWidget()
-        self.tools_grid = QGridLayout(self.tools_container)
-        self.tools_grid.setSpacing(12)
-        scroll.setWidget(self.tools_container)
-        outer.addWidget(scroll, 1)
-
-        self._tools_perm_filter = "All"
-        self._tools_search_text = ""
-        return page
+        return self._ui_pages.build_tools(self)
 
     def _on_tools_filter(self, *_args):
         try:
@@ -5284,301 +3759,7 @@ class TalvenWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_workspace(self):
-        # Artifacts: every file, image, report, asset, log, and export the
-        # agent produces — with creation date, source task, previews, and
-        # filtering. The operational tabs below stay available.
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(28, 22, 28, 22)
-        outer.setSpacing(12)
-
-        self._page_header(
-            outer, "Artifacts",
-            "Files, images, code, reports, generated assets, logs, and exports — with source and previews.",
-            actions=[("Refresh", self.refresh_artifacts, False)],
-        )
-
-        tabs = QTabWidget()
-        self.workspace_tabs = tabs
-        outer.addWidget(tabs, 1)
-
-        profile_tab = QWidget(); profile_layout = QVBoxLayout(profile_tab)
-        self.workspace_profile = QTextBrowser(); self.workspace_profile.setObjectName("MessageText")
-        profile_layout.addWidget(self.workspace_profile)
-        tabs.addTab(profile_tab, "Project")
-
-        brief_tab = QWidget(); brief_layout = QVBoxLayout(brief_tab)
-        brief_intro = QLabel("Give Talven the durable context that should guide every coding task in this project. These notes remain local and are included in normal and Elite agent work.")
-        brief_intro.setObjectName("Muted"); brief_intro.setWordWrap(True)
-        brief_layout.addWidget(brief_intro)
-        self.brief_goal = QTextEdit(); self.brief_goal.setPlaceholderText("Product goal — what this project should achieve")
-        self.brief_goal.setMaximumHeight(115)
-        self.brief_conventions = QTextEdit(); self.brief_conventions.setPlaceholderText("Conventions — architecture, style, preferred libraries, testing expectations")
-        self.brief_conventions.setMaximumHeight(150)
-        self.brief_constraints = QTextEdit(); self.brief_constraints.setPlaceholderText("Constraints — privacy, compatibility, budget, things Talven must never change")
-        self.brief_constraints.setMaximumHeight(150)
-        for label, editor in (("Goal", self.brief_goal), ("Conventions", self.brief_conventions), ("Constraints", self.brief_constraints)):
-            brief_layout.addWidget(QLabel(label)); brief_layout.addWidget(editor)
-        brief_save = QPushButton("Save project brief"); brief_save.setObjectName("PrimaryButton"); brief_save.clicked.connect(self.save_project_brief)
-        brief_layout.addWidget(brief_save); brief_layout.addStretch()
-        tabs.addTab(brief_tab, "Project brief")
-
-        plan_tab = QWidget(); plan_layout = QVBoxLayout(plan_tab)
-        plan_layout.addWidget(QLabel("Interrupted or completed tasks can be reviewed and resumed from their checkpoint."))
-        self.workspace_checkpoints = QListWidget(); self.workspace_checkpoints.setObjectName("ActivityList")
-        plan_layout.addWidget(self.workspace_checkpoints, 1)
-        resume = QPushButton("Resume selected checkpoint")
-        resume.clicked.connect(self.resume_workspace_checkpoint)
-        plan_layout.addWidget(resume)
-        tabs.addTab(plan_tab, "Plan & recovery")
-
-        evidence_tab = QWidget(); evidence_layout = QVBoxLayout(evidence_tab)
-        evidence_intro = QLabel("Verified tool results and local evaluation outcomes. This is evidence from Talven actions, not model confidence.")
-        evidence_intro.setObjectName("Muted"); evidence_intro.setWordWrap(True)
-        evidence_layout.addWidget(evidence_intro)
-        self.workspace_evidence = QTextEdit(); self.workspace_evidence.setReadOnly(True); self.workspace_evidence.setObjectName("TerminalOutput")
-        evidence_layout.addWidget(self.workspace_evidence, 1)
-        refresh_evidence = QPushButton("Refresh evidence")
-        refresh_evidence.clicked.connect(self.refresh_workspace_evidence)
-        evidence_layout.addWidget(refresh_evidence)
-        tabs.addTab(evidence_tab, "Evidence")
-
-        evaluation_tab = QWidget(); evaluation_layout = QVBoxLayout(evaluation_tab)
-        evaluation_help = QLabel("Run a local repeatable scenario in an isolated Ask-mode agent. Results are saved without altering this chat or project files.")
-        evaluation_help.setObjectName("Muted"); evaluation_help.setWordWrap(True)
-        evaluation_layout.addWidget(evaluation_help)
-        self.workspace_evaluation_list = QListWidget(); self.workspace_evaluation_list.setObjectName("ActivityList")
-        evaluation_layout.addWidget(self.workspace_evaluation_list, 1)
-        self.workspace_evaluation_result = QTextEdit(); self.workspace_evaluation_result.setReadOnly(True); self.workspace_evaluation_result.setMaximumHeight(180); self.workspace_evaluation_result.setObjectName("TerminalOutput")
-        evaluation_layout.addWidget(self.workspace_evaluation_result)
-        custom_form = QGroupBox("Custom scenario")
-        custom_layout = QFormLayout(custom_form)
-        self.evaluation_name = QLineEdit(); self.evaluation_name.setPlaceholderText("Example: Requirements file route")
-        self.evaluation_request = QTextEdit(); self.evaluation_request.setPlaceholderText("Prompt sent to Talven"); self.evaluation_request.setMaximumHeight(70)
-        self.evaluation_expected_text = QLineEdit(); self.evaluation_expected_text.setPlaceholderText("Optional phrase the response must contain")
-        self.evaluation_expected_tool = QLineEdit(); self.evaluation_expected_tool.setPlaceholderText("Optional tool name, for example read_file")
-        self.evaluation_profile = QComboBox()
-        for label, value in (("Quick", "quick"), ("Balanced", "balanced"), ("Coding", "coding"), ("Low-RAM", "low_ram")):
-            self.evaluation_profile.addItem(label, value)
-        custom_layout.addRow("Name", self.evaluation_name)
-        custom_layout.addRow("Prompt", self.evaluation_request)
-        custom_layout.addRow("Required text", self.evaluation_expected_text)
-        custom_layout.addRow("Expected tool", self.evaluation_expected_tool)
-        custom_layout.addRow("Profile", self.evaluation_profile)
-        save_custom = QPushButton("Save custom scenario"); save_custom.clicked.connect(self.save_workspace_evaluation)
-        custom_layout.addRow("", save_custom)
-        evaluation_layout.addWidget(custom_form)
-        evaluation_actions = QHBoxLayout()
-        self.workspace_run_evaluation = QPushButton("Run selected scenario"); self.workspace_run_evaluation.setObjectName("PrimaryButton"); self.workspace_run_evaluation.clicked.connect(self.run_workspace_evaluation)
-        evaluation_refresh = QPushButton("Refresh results"); evaluation_refresh.clicked.connect(self.refresh_workspace_evaluations)
-        evaluation_actions.addWidget(self.workspace_run_evaluation); evaluation_actions.addWidget(evaluation_refresh); evaluation_actions.addStretch()
-        evaluation_layout.addLayout(evaluation_actions)
-        tabs.addTab(evaluation_tab, "Evaluations")
-
-        simulation_tab = QWidget(); simulation_layout = QVBoxLayout(simulation_tab)
-        simulation_help = QLabel("Preview a simple request without running commands, changing files, controlling apps, or contacting a service. Talven marks every step that needs review or confirmation.")
-        simulation_help.setObjectName("Muted"); simulation_help.setWordWrap(True)
-        simulation_layout.addWidget(simulation_help)
-        self.simulation_request = QTextEdit(); self.simulation_request.setPlaceholderText("Example: Run the tests, then inspect the project profile")
-        self.simulation_request.setMaximumHeight(100); simulation_layout.addWidget(self.simulation_request)
-        self.simulation_result = QTextEdit(); self.simulation_result.setReadOnly(True); self.simulation_result.setObjectName("TerminalOutput")
-        simulation_layout.addWidget(self.simulation_result, 1)
-        simulate_button = QPushButton("Simulate safely"); simulate_button.setObjectName("PrimaryButton"); simulate_button.clicked.connect(self.run_workspace_simulation)
-        simulation_layout.addWidget(simulate_button)
-        tabs.addTab(simulation_tab, "Simulation")
-
-        changes_tab = QWidget(); changes_layout = QVBoxLayout(changes_tab)
-        self.workspace_changes = QTextBrowser(); self.workspace_changes.setObjectName("MessageText")
-        changes_layout.addWidget(self.workspace_changes, 1)
-        change_actions = QHBoxLayout()
-        review = QPushButton("Review current changes"); review.clicked.connect(self.review_workspace_changes)
-        rollback = QPushButton("Rollback task changes"); rollback.clicked.connect(self.rollback_workspace_changes)
-        accept = QPushButton("Coach: Accept"); accept.clicked.connect(lambda: self.record_coach_decision("accepted"))
-        reject = QPushButton("Coach: Reject"); reject.clicked.connect(lambda: self.record_coach_decision("rejected"))
-        request_changes = QPushButton("Coach: Request changes"); request_changes.clicked.connect(lambda: self.record_coach_decision("changes_requested"))
-        change_actions.addWidget(review); change_actions.addWidget(rollback)
-        change_actions.addWidget(accept); change_actions.addWidget(reject); change_actions.addWidget(request_changes)
-        change_actions.addStretch()
-        changes_layout.addLayout(change_actions)
-        tabs.addTab(changes_tab, "Changes")
-
-        artifacts_tab = QWidget(); artifacts_layout = QVBoxLayout(artifacts_tab)
-        artifact_help = QLabel("Complete artifacts saved in the active project. Select a file to preview the real saved source with its creation date and source task.")
-        artifact_help.setObjectName("Muted"); artifact_help.setWordWrap(True); artifacts_layout.addWidget(artifact_help)
-        artifact_filter = QHBoxLayout()
-        self.artifact_search = QLineEdit(); self.artifact_search.setPlaceholderText("Filter artifacts…")
-        self.artifact_search.textChanged.connect(self._apply_artifact_filter)
-        self.artifact_type = QComboBox()
-        self.artifact_type.addItems(["All", "Code", "Images", "Docs", "Data", "Other"])
-        self.artifact_type.currentTextChanged.connect(self._apply_artifact_filter)
-        self.artifact_count = QLabel(""); self.artifact_count.setObjectName("Muted")
-        artifact_filter.addWidget(self.artifact_search, 1)
-        artifact_filter.addWidget(self.artifact_type)
-        artifact_filter.addWidget(self.artifact_count)
-        artifacts_layout.addLayout(artifact_filter)
-        artifact_split = QSplitter(Qt.Orientation.Horizontal)
-        self.workspace_artifact_list = QListWidget(); self.workspace_artifact_list.setObjectName("ActivityList")
-        self.workspace_artifact_list.currentItemChanged.connect(self.open_workspace_artifact)
-        artifact_split.addWidget(self.workspace_artifact_list)
-        artifact_right = QWidget(); artifact_right_layout = QVBoxLayout(artifact_right); artifact_right_layout.setContentsMargins(8, 0, 0, 0)
-        self.workspace_artifact_path = QLabel("Select an artifact"); self.workspace_artifact_path.setObjectName("Muted")
-        self.workspace_artifact_meta = QLabel(""); self.workspace_artifact_meta.setObjectName("Muted"); self.workspace_artifact_meta.setWordWrap(True)
-        self.workspace_artifact_source = QTextEdit(); self.workspace_artifact_source.setReadOnly(True); self.workspace_artifact_source.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap); self.workspace_artifact_source.setObjectName("TerminalOutput")
-        artifact_actions = QHBoxLayout()
-        copy_artifact = QPushButton("Copy complete file"); copy_artifact.clicked.connect(self.copy_workspace_artifact)
-        refresh_artifacts = QPushButton("Refresh artifacts"); refresh_artifacts.clicked.connect(self.refresh_workspace_artifacts)
-        artifact_actions.addWidget(copy_artifact); artifact_actions.addWidget(refresh_artifacts); artifact_actions.addStretch()
-        artifact_right_layout.addWidget(self.workspace_artifact_path); artifact_right_layout.addWidget(self.workspace_artifact_meta); artifact_right_layout.addWidget(self.workspace_artifact_source, 1); artifact_right_layout.addLayout(artifact_actions)
-        artifact_split.addWidget(artifact_right); artifact_split.setSizes([280, 820])
-        artifacts_layout.addWidget(artifact_split, 1)
-        tabs.addTab(artifacts_tab, "Artifacts")
-
-        terminal_tab = QWidget(); terminal_layout = QVBoxLayout(terminal_tab)
-        terminal_help = QLabel("Run approved development tools in the active project. For multiple steps, write one command per line; Talven runs them in sequence and stops at the first failure.")
-        terminal_help.setObjectName("Muted"); terminal_help.setWordWrap(True); terminal_layout.addWidget(terminal_help)
-        command_row = QHBoxLayout()
-        self.workspace_command = QTextEdit(); self.workspace_command.setPlaceholderText("Example: python -m pytest tests -q\ngit status")
-        self.workspace_command.setMaximumHeight(94)
-        run_command = QPushButton("Run"); run_command.setObjectName("PrimaryButton"); run_command.clicked.connect(self.run_workspace_command)
-        command_row.addWidget(self.workspace_command, 1); command_row.addWidget(run_command)
-        terminal_layout.addLayout(command_row)
-        terminal_quick = QHBoxLayout()
-        for label, command in (("Git status", "git status"), ("Tests", "python -m pytest -q"), ("Python version", "python --version"), ("Install project", "pip install -r requirements.txt")):
-            quick = QPushButton(label); quick.clicked.connect(lambda checked=False, value=command: self.run_terminal_quick(value)); terminal_quick.addWidget(quick)
-        terminal_quick.addStretch(); terminal_layout.addLayout(terminal_quick)
-        self.workspace_terminal_output = QTextEdit(); self.workspace_terminal_output.setReadOnly(True); self.workspace_terminal_output.setObjectName("MessageText")
-        terminal_layout.addWidget(self.workspace_terminal_output, 1)
-        self.workspace_terminal_history = QComboBox(); self.workspace_terminal_history.setPlaceholderText("Recent commands")
-        self.workspace_terminal_history.activated.connect(self.select_terminal_history)
-        terminal_layout.addWidget(self.workspace_terminal_history)
-        tabs.addTab(terminal_tab, "Terminal")
-
-        tests_tab = QWidget(); tests_layout = QVBoxLayout(tests_tab)
-        self.workspace_test_summary = QLabel("Use the discovered project test/lint/build commands."); self.workspace_test_summary.setObjectName("Muted"); self.workspace_test_summary.setWordWrap(True)
-        tests_layout.addWidget(self.workspace_test_summary)
-        test_actions = QHBoxLayout()
-        for label, action in (("Run tests", self.run_workspace_tests), ("Run lint", self.run_workspace_lint), ("Release check", self.run_workspace_release_check)):
-            button = QPushButton(label); button.clicked.connect(action); test_actions.addWidget(button)
-        test_actions.addStretch(); tests_layout.addLayout(test_actions)
-        self.workspace_test_output = QTextEdit(); self.workspace_test_output.setReadOnly(True); self.workspace_test_output.setObjectName("MessageText")
-        tests_layout.addWidget(self.workspace_test_output, 1)
-        tabs.addTab(tests_tab, "Tests & release")
-
-        health_tab = QWidget(); health_layout = QVBoxLayout(health_tab)
-        health_intro = QLabel("Run real test, lint, and build commands to calculate project health. The score reflects evidence from this machine, not AI confidence.")
-        health_intro.setObjectName("Muted"); health_intro.setWordWrap(True); health_layout.addWidget(health_intro)
-        health_actions = QHBoxLayout()
-        health_run = QPushButton("Run health check"); health_run.setObjectName("PrimaryButton"); health_run.clicked.connect(self.run_workspace_health)
-        fix_green = QPushButton("Fix until green"); fix_green.clicked.connect(self.fix_until_green)
-        health_actions.addWidget(health_run); health_actions.addWidget(fix_green); health_actions.addStretch(); health_layout.addLayout(health_actions)
-        self.workspace_health_output = QTextBrowser(); self.workspace_health_output.setObjectName("MessageText"); health_layout.addWidget(self.workspace_health_output, 1)
-        tabs.addTab(health_tab, "Project health")
-
-        brain_tab = QWidget(); brain_layout = QVBoxLayout(brain_tab)
-        brain_intro = QLabel("A local architecture map built from the actual project structure, stack, commands, and files that need attention. Refresh it whenever the project changes.")
-        brain_intro.setObjectName("Muted"); brain_intro.setWordWrap(True); brain_layout.addWidget(brain_intro)
-        brain_refresh = QPushButton("Refresh project brain"); brain_refresh.clicked.connect(self.refresh_project_brain); brain_layout.addWidget(brain_refresh)
-        self.workspace_brain_output = QTextBrowser(); self.workspace_brain_output.setObjectName("MessageText"); brain_layout.addWidget(self.workspace_brain_output, 1)
-        tabs.addTab(brain_tab, "Project brain")
-
-        desktop_tab = QWidget(); desktop_layout = QVBoxLayout(desktop_tab)
-        desktop_note = QLabel("Control is visible and targets one app window at a time. Enable desktop app control in Settings before launching or operating an app. Blender and browsers have dedicated workflows. Talven never controls terminals, password prompts, or security apps.")
-        desktop_note.setObjectName("Muted"); desktop_note.setWordWrap(True); desktop_layout.addWidget(desktop_note)
-        desktop_search = QHBoxLayout(); self.workspace_desktop_query = QLineEdit(); self.workspace_desktop_query.setPlaceholderText("Find installed app, for example Blender")
-        find_apps = QPushButton("Find installed apps"); find_apps.clicked.connect(self.find_desktop_apps)
-        list_windows = QPushButton("Refresh open windows"); list_windows.clicked.connect(self.refresh_desktop_windows)
-        desktop_search.addWidget(self.workspace_desktop_query, 1); desktop_search.addWidget(find_apps); desktop_search.addWidget(list_windows); desktop_layout.addLayout(desktop_search)
-        profile_row = QHBoxLayout(); profile_row.addWidget(QLabel("App profile")); self.workspace_app_profile = QComboBox()
-        from src.core.app_profiles import profile_names
-        self.workspace_app_profile.addItems(["None"] + profile_names())
-        use_profile = QPushButton("Use profile in chat"); use_profile.clicked.connect(self.use_desktop_profile)
-        profile_row.addWidget(self.workspace_app_profile); profile_row.addWidget(use_profile); profile_row.addStretch(); desktop_layout.addLayout(profile_row)
-        self.workspace_desktop_apps = QListWidget(); self.workspace_desktop_apps.setObjectName("ActivityList"); desktop_layout.addWidget(self.workspace_desktop_apps, 1)
-        desktop_actions = QHBoxLayout(); launch_desktop = QPushButton("Launch selected app"); launch_desktop.setObjectName("PrimaryButton"); launch_desktop.clicked.connect(self.launch_selected_desktop_app)
-        desktop_actions.addWidget(launch_desktop); desktop_actions.addStretch(); desktop_layout.addLayout(desktop_actions)
-        desktop_layout.addWidget(QLabel("Visible windows"))
-        self.workspace_desktop_windows = QListWidget(); self.workspace_desktop_windows.setObjectName("ActivityList"); desktop_layout.addWidget(self.workspace_desktop_windows, 1)
-        window_actions = QHBoxLayout()
-        focus_window = QPushButton("Focus selected window"); focus_window.clicked.connect(self.focus_selected_desktop_window)
-        capture_window = QPushButton("Capture selected window"); capture_window.clicked.connect(self.capture_selected_desktop_window)
-        use_window = QPushButton("Use selected window in chat"); use_window.clicked.connect(self.use_selected_desktop_window)
-        window_actions.addWidget(focus_window); window_actions.addWidget(capture_window); window_actions.addWidget(use_window); window_actions.addStretch(); desktop_layout.addLayout(window_actions)
-        self.workspace_desktop_status = QTextBrowser(); self.workspace_desktop_status.setObjectName("MessageText"); self.workspace_desktop_status.setPlainText("No desktop activity yet."); desktop_layout.addWidget(self.workspace_desktop_status, 1)
-        tabs.addTab(desktop_tab, "Desktop operator")
-
-        research_tab = QWidget(); research_layout = QVBoxLayout(research_tab)
-        search_row = QHBoxLayout()
-        self.workspace_research_query = QLineEdit(); self.workspace_research_query.setPlaceholderText("Search official documentation, GitHub examples, or the web")
-        self.workspace_research_scope = QComboBox(); self.workspace_research_scope.addItems(["General web", "Official documentation", "GitHub examples"])
-        search_button = QPushButton("Research"); search_button.clicked.connect(self.run_workspace_research)
-        search_row.addWidget(self.workspace_research_query, 1); search_row.addWidget(self.workspace_research_scope); search_row.addWidget(search_button)
-        research_layout.addLayout(search_row)
-        self.workspace_research_output = QTextBrowser(); self.workspace_research_output.setObjectName("MessageText")
-        research_layout.addWidget(self.workspace_research_output, 1)
-        tabs.addTab(research_tab, "Research")
-
-        media_tab = QWidget(); media_layout = QVBoxLayout(media_tab)
-        media_layout.addWidget(QLabel("Create icons, hero art, social graphics, sprites, or textures with a configured image backend."))
-        self.workspace_image_prompt = QTextEdit(); self.workspace_image_prompt.setPlaceholderText("Describe the image you want to generate..."); self.workspace_image_prompt.setMaximumHeight(130)
-        media_layout.addWidget(self.workspace_image_prompt)
-        image_row = QHBoxLayout()
-        self.workspace_image_preset = QComboBox(); self.workspace_image_preset.addItems(["icon", "hero", "social", "sprite", "texture"])
-        try:
-            self.workspace_image_preset.setCurrentText(str(self.settings.get("default_image_preset", "icon")))
-        except Exception:
-            pass
-        image_button = QPushButton("Generate image"); image_button.setObjectName("PrimaryButton"); image_button.clicked.connect(self.run_workspace_image_generation)
-        image_row.addWidget(QLabel("Preset")); image_row.addWidget(self.workspace_image_preset); image_row.addWidget(image_button); image_row.addStretch()
-        media_layout.addLayout(image_row)
-        self.workspace_image_status = QTextBrowser(); self.workspace_image_status.setObjectName("MessageText")
-        self.workspace_image_status.setPlainText("No image backend is configured yet. Add a local diffusion/FLUX endpoint or cloud image provider in Settings to enable generation.")
-        media_layout.addWidget(self.workspace_image_status, 1)
-        tabs.addTab(media_tab, "Media")
-
-        preview_tab = QWidget(); preview_layout = QVBoxLayout(preview_tab)
-        self.workspace_preview_url = QLineEdit(); self.workspace_preview_url.setPlaceholderText("http://localhost:3000")
-        open_preview = QPushButton("Open preview in browser"); open_preview.clicked.connect(self.open_workspace_preview)
-        preview_layout.addWidget(QLabel("Run your development server in Terminal, then open its local URL here."))
-        preview_layout.addWidget(self.workspace_preview_url); preview_layout.addWidget(open_preview); preview_layout.addStretch()
-        tabs.addTab(preview_tab, "Preview")
-
-        playbook_tab = QWidget(); playbook_layout = QVBoxLayout(playbook_tab)
-        playbook_layout.addWidget(QLabel("Choose a repeatable workflow, add your specifics, and send it to Talven. Custom playbooks remain local."))
-        self.playbook_list = QListWidget(); self.playbook_list.itemSelectionChanged.connect(self.preview_playbook)
-        playbook_layout.addWidget(self.playbook_list, 1)
-        self.playbook_preview = QTextEdit(); self.playbook_preview.setPlaceholderText("Select a playbook, then add your task details here.")
-        self.playbook_preview.setMaximumHeight(160); playbook_layout.addWidget(self.playbook_preview)
-        playbook_actions = QHBoxLayout()
-        use_playbook = QPushButton("Use in chat"); use_playbook.setObjectName("PrimaryButton"); use_playbook.clicked.connect(self.use_playbook)
-        save_playbook = QPushButton("Save as playbook"); save_playbook.clicked.connect(self.save_playbook)
-        playbook_actions.addWidget(use_playbook); playbook_actions.addWidget(save_playbook); playbook_actions.addStretch(); playbook_layout.addLayout(playbook_actions)
-        tabs.addTab(playbook_tab, "Playbooks")
-
-        mission_tab = QWidget(); mission_layout = QVBoxLayout(mission_tab)
-        mission_intro = QLabel("Turn a larger goal into visible work. Talven reads pending and active tasks before it plans, so this board guides autonomous work across chats.")
-        mission_intro.setObjectName("Muted"); mission_intro.setWordWrap(True); mission_layout.addWidget(mission_intro)
-        new_task_row = QHBoxLayout()
-        self.mission_task_title = QLineEdit(); self.mission_task_title.setPlaceholderText("Add a task, for example: migrate settings safely")
-        add_task = QPushButton("Add task"); add_task.setObjectName("PrimaryButton"); add_task.clicked.connect(self.add_mission_task)
-        new_task_row.addWidget(self.mission_task_title, 1); new_task_row.addWidget(add_task); mission_layout.addLayout(new_task_row)
-        self.mission_task_list = QListWidget(); mission_layout.addWidget(self.mission_task_list, 1)
-        mission_actions = QHBoxLayout()
-        for label, status in (("Start", "active"), ("Complete", "completed"), ("Pause", "pending"), ("Mark failed", "failed")):
-            action = QPushButton(label); action.clicked.connect(lambda checked=False, state=status: self.set_mission_task_status(state)); mission_actions.addWidget(action)
-        mission_actions.addStretch(); mission_layout.addLayout(mission_actions)
-        tabs.addTab(mission_tab, "Mission board")
-
-        audit_tab = QWidget(); audit_layout = QVBoxLayout(audit_tab)
-        audit_layout.addWidget(QLabel("A local timeline of task changes and Talven self-repairs. Review evidence before keeping or sharing work."))
-        self.audit_timeline = QTextBrowser(); self.audit_timeline.setObjectName("MessageText"); audit_layout.addWidget(self.audit_timeline, 1)
-        refresh_audit = QPushButton("Refresh audit timeline"); refresh_audit.clicked.connect(self.refresh_audit_timeline); audit_layout.addWidget(refresh_audit)
-        tabs.addTab(audit_tab, "Audit timeline")
-
-        # Artifacts first: outputs are the point of this page.
-        tabs.insertTab(0, artifacts_tab, "Artifacts")
-        tabs.setCurrentIndex(0)
-
-        return page
+        return self._ui_pages.build_workspace(self)
 
     def _workspace_agent_tool(self, name, inputs):
         if self.agent:
@@ -5872,8 +4053,29 @@ class TalvenWindow(QMainWindow):
                 continue
             if kind != "All" and self._artifact_kind(str_path) != kind:
                 continue
-            item = QListWidgetItem(f"{rel}  •  {self._artifact_kind(str_path)}")
+            kind_name = self._artifact_kind(str_path)
+            try:
+                stat = Path(str_path).stat()
+                size_text = (f"{stat.st_size:,} B" if stat.st_size < 1024
+                             else f"{stat.st_size / 1024:.1f} KB")
+                stamp = time.strftime("%Y-%m-%d %H:%M",
+                                      time.localtime(stat.st_mtime))
+            except OSError:
+                size_text, stamp = "—", "—"
+            item = QListWidgetItem(f"{rel}\n{kind_name} · {size_text} · {stamp}")
             item.setData(Qt.ItemDataRole.UserRole, str_path)
+            item.setToolTip(
+                f"{rel}\nType: {kind_name}\nSize: {size_text}\n"
+                f"Modified: {stamp}\n{str_path}")
+            try:
+                from src.gui.ui import icons as _ui_icons
+                icon_name = {"Code": "file-code", "Images": "image",
+                             "Docs": "file-text", "Data": "table"}.get(
+                                 kind_name, "file")
+                item.setIcon(_ui_icons.semantic_icon(
+                    icon_name, color="#a7b1c8", size=16))
+            except Exception:
+                pass
             self.workspace_artifact_list.addItem(item)
             if str_path == selected:
                 self.workspace_artifact_list.setCurrentItem(item)
@@ -5931,6 +4133,101 @@ class TalvenWindow(QMainWindow):
             return
         QApplication.clipboard().setText(text)
         self.show_toast("Complete artifact copied.")
+
+    def _selected_workspace_artifact(self):
+        item = getattr(self, "workspace_artifact_list", None)
+        current = item.currentItem() if item is not None else None
+        if current is None:
+            return None
+        raw = current.data(Qt.ItemDataRole.UserRole)
+        if not raw:
+            return None
+        path = Path(str(raw))
+        try:
+            root = Path(self.project_path).resolve()
+            resolved = path.resolve()
+            resolved.relative_to(root)
+            return resolved
+        except Exception:
+            return None
+
+    def preview_workspace_artifact(self):
+        path = self._selected_workspace_artifact()
+        if path is None:
+            self.show_toast("Select an artifact first.")
+            return None
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            self.show_toast(f"Could not preview artifact: {exc}", kind="error")
+            return None
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Preview — {path.name}")
+        dialog.resize(760, 560)
+        layout = QVBoxLayout(dialog)
+        viewer = QTextEdit()
+        viewer.setReadOnly(True)
+        viewer.setObjectName("TerminalOutput")
+        viewer.setPlainText(text[:2_000_000])
+        layout.addWidget(viewer, 1)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+        dialog.exec()
+        return path
+
+    def open_workspace_artifact_external(self):
+        path = self._selected_workspace_artifact()
+        if path is None:
+            self.show_toast("Select an artifact first.")
+            return
+        try:
+            from PyQt6.QtCore import QUrl
+            from PyQt6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        except Exception as exc:
+            self.show_toast(f"Could not open artifact: {exc}", kind="error")
+
+    def save_workspace_artifact_as(self, destination=None):
+        path = self._selected_workspace_artifact()
+        if path is None:
+            self.show_toast("Select an artifact first.")
+            return {"ok": False, "error": "no artifact selected"}
+        if destination is None:
+            destination, _selected = QFileDialog.getSaveFileName(
+                self, "Save artifact as", str(Path.home() / path.name))
+            if not destination:
+                return {"ok": False, "cancelled": True}
+        try:
+            dest = Path(destination)
+            if dest.resolve() == path.resolve():
+                return {"ok": True, "path": str(dest)}
+            data = path.read_bytes()
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        except OSError as exc:
+            self.show_toast(f"Could not save artifact: {exc}", kind="error")
+            return {"ok": False, "error": str(exc)}
+        self.show_toast(f"Saved {dest.name}.", kind="success")
+        return {"ok": True, "path": str(dest)}
+
+    def download_workspace_artifact(self):
+        path = self._selected_workspace_artifact()
+        if path is None:
+            self.show_toast("Select an artifact first.")
+            return {"ok": False, "error": "no artifact selected"}
+        try:
+            from PyQt6.QtCore import QStandardPaths
+            base = QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.DownloadLocation)
+        except Exception:
+            base = ""
+        folder = Path(base) if base else (Path.home() / "Downloads")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        return self.save_workspace_artifact_as(str(folder / path.name))
 
     def refresh_project_brain(self):
         if not hasattr(self, "workspace_brain_output"): return
@@ -6279,28 +4576,7 @@ class TalvenWindow(QMainWindow):
     )
 
     def build_agents(self):
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(28, 22, 28, 22)
-        outer.setSpacing(12)
-
-        self._page_header(
-            outer, "Agents",
-            "Talven's internal systems today; architected for future multi-agent fleets.",
-            actions=[("Reflect now", self.run_reflection, False),
-                     ("Refresh", self.refresh_agents, False)],
-        )
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setObjectName("ChatScroll")
-        self.agents_container = QWidget()
-        self.agents_layout = QVBoxLayout(self.agents_container)
-        self.agents_layout.setContentsMargins(0, 0, 0, 0)
-        self.agents_layout.setSpacing(8)
-        scroll.setWidget(self.agents_container)
-        outer.addWidget(scroll, 1)
-        return page
+        return self._ui_pages.build_agents(self)
 
     def refresh_agents(self):
         if not hasattr(self, "agents_layout"):
@@ -6386,27 +4662,7 @@ class TalvenWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_models(self):
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(28, 22, 28, 22)
-        outer.setSpacing(12)
-
-        self._page_header(
-            outer, "Models",
-            "Talven model roles, local performance profiles, and evaluation evidence.",
-            actions=[("Refresh", self.refresh_models, False)],
-        )
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setObjectName("ChatScroll")
-        self.models_container = QWidget()
-        self.models_layout = QVBoxLayout(self.models_container)
-        self.models_layout.setContentsMargins(0, 0, 0, 0)
-        self.models_layout.setSpacing(8)
-        scroll.setWidget(self.models_container)
-        outer.addWidget(scroll, 1)
-        return page
+        return self._ui_pages.build_models(self)
 
     def refresh_models(self):
         if not hasattr(self, "models_layout"):
@@ -7197,27 +5453,7 @@ class TalvenWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_health(self):
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(28, 22, 28, 22)
-        outer.setSpacing(12)
-
-        self._page_header(
-            outer, "System Health",
-            "Every diagnostic in one place: score, tests, crashes, performance, storage, and recommendations.",
-            actions=[("Re-run audit", self._rerun_health, True)],
-        )
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setObjectName("ChatScroll")
-        self.health_container = QWidget()
-        self.health_layout = QVBoxLayout(self.health_container)
-        self.health_layout.setContentsMargins(0, 0, 0, 0)
-        self.health_layout.setSpacing(8)
-        scroll.setWidget(self.health_container)
-        outer.addWidget(scroll, 1)
-        return page
+        return self._ui_pages.build_health(self)
 
     def _rerun_health(self):
         self._health_cache = None
@@ -7348,48 +5584,7 @@ class TalvenWindow(QMainWindow):
     # --------------------------------------------------------
 
     def build_activity(self):
-        # Activity command center: sidebar categories instead of
-        # overflowing tabs, plus search and log export.
-        page = QWidget()
-
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(28, 22, 28, 22)
-        outer.setSpacing(12)
-
-        self._page_header(
-            outer, "Activity",
-            "Everything Talven does — filterable, searchable, exportable.",
-            actions=[("Export log", self.export_activity_log, False)],
-        )
-
-        search_row = QHBoxLayout()
-        self.activity_search = QLineEdit()
-        self.activity_search.setPlaceholderText("Search activity…")
-        self.activity_search.textChanged.connect(self._on_activity_filter)
-        search_row.addWidget(self.activity_search, 1)
-        self.activity_count = QLabel("")
-        self.activity_count.setObjectName("Muted")
-        search_row.addWidget(self.activity_count)
-        outer.addLayout(search_row)
-
-        body = QHBoxLayout()
-        body.setSpacing(12)
-
-        self.activity_categories = QListWidget()
-        self.activity_categories.setObjectName("RecentList")
-        self.activity_categories.setFixedWidth(150)
-        for category in self.ACTIVITY_CATEGORIES:
-            self.activity_categories.addItem(category)
-        self.activity_categories.setCurrentRow(0)
-        self.activity_categories.itemClicked.connect(self._on_activity_filter)
-        body.addWidget(self.activity_categories)
-
-        self.activity_list = QListWidget()
-        self.activity_list.setObjectName("ActivityList")
-        body.addWidget(self.activity_list, 1)
-
-        outer.addLayout(body, 1)
-        return page
+        return self._ui_pages.build_activity(self)
 
     def _on_activity_filter(self, *_args):
         try:
@@ -8134,6 +6329,10 @@ class TalvenWindow(QMainWindow):
         self.agent = self._conversation_agent(conversation["id"])
 
         self.render_conversation()
+        try:
+            self._ui_pages.update_welcome(self)
+        except Exception:
+            pass
         self.refresh_all()
         self.navigate(1)
 
@@ -8209,6 +6408,10 @@ class TalvenWindow(QMainWindow):
         if not self.active_conversation:
             self.chat_title.setText("New conversation")
             self.chat_layout.addStretch()
+            try:
+                self._ui_pages.update_welcome(self)
+            except Exception:
+                pass
             return
 
         self.chat_title.setText(
@@ -8273,6 +6476,11 @@ class TalvenWindow(QMainWindow):
             pass
 
         self.chat_layout.addStretch()
+
+        try:
+            self._ui_pages.update_welcome(self)
+        except Exception:
+            pass
 
         if follow_bottom:
             QTimer.singleShot(0, self.scroll_chat_bottom)
@@ -8707,6 +6915,11 @@ class TalvenWindow(QMainWindow):
         except Exception:
             pass
         self.activity_now.setText(str(text))
+        try:
+            if hasattr(self, "composer"):
+                self.composer.set_status(str(text))
+        except Exception:
+            pass
         self.log_activity(str(text))
         self._refresh_agent_control_center()
         # Run-card events belong to the visible chat only.
@@ -9189,22 +7402,28 @@ class TalvenWindow(QMainWindow):
             running = self.workers.get(conv_id) is not None
             self.stop_button.setVisible(running)
             self.stop_button.setEnabled(running)
+            if getattr(self, "_composer_running", None) != running:
+                self._composer_running = running
+                if hasattr(self, "composer"):
+                    self.composer.set_running(running)
+                    self.composer.set_status(
+                        "Thinking" if running else "Idle")
         except Exception:
             pass
 
     def toggle_sidebar(self):
-        if hasattr(self, "sidebar"):
-            visible = self.sidebar.isVisible()
-            self.sidebar.setVisible(not visible)
-            tip = "Show sidebar" if visible else "Hide sidebar"
-            self.sidebar_toggle.setToolTip(tip)
+        """Collapse to the icon rail or restore (remembered)."""
+        self._ui_shell.collapse_sidebar(self, not bool(
+            getattr(self, "_sidebar_collapsed", False)))
 
     def toggle_inspector(self):
-        if hasattr(self, "inspector"):
-            visible = self.inspector.isVisible()
-            self.inspector.setVisible(not visible)
-            tip = "Show inspector" if visible else "Hide inspector"
-            self.inspector_toggle.setToolTip(tip)
+        """Open/close the slide-in details drawer (overlay, no layout squeeze)."""
+        if getattr(self, "inspector", None) is None:
+            return
+        if self.inspector.isVisible():
+            self._ui_shell.hide_inspector(self)
+        else:
+            self._ui_shell.show_inspector(self)
 
     def export_conversation(self):
         """Export conversation as a Markdown file."""
@@ -9829,842 +8048,27 @@ class TalvenWindow(QMainWindow):
             pass
 
     def apply_theme(self):
-        fs   = int(self.settings.get("font_size", 14))
-        theme = self.settings.get("theme", "Obsidian")
-        accent_name = self.settings.get("accent", "Electric Blue")
+        """Apply the new design system stylesheet and motion settings."""
+        try:
+            from .ui.motion import set_reduce_motion
+            set_reduce_motion(
+                bool(self.settings.get("reduce_motion", False))
+                or not bool(self.settings.get("animations", True)))
+        except Exception:
+            pass
 
-        # ── Palette ───────────────────────────────────────────────────
-        if theme == "Light":
-            bg      = "#f0f2f5"
-            surface = "#ffffff"
-            raised  = "#e8eaed"
-            border  = "#d0d4da"
-            text    = "#111520"
-            sub     = "#515c6b"
-            muted   = "#8a95a3"
-        elif theme == "Midnight":
-            bg      = "#07090f"
-            surface = "#0e1118"
-            raised  = "#141820"
-            border  = "#1e2430"
-            text    = "#e8edf5"
-            sub     = "#7a8799"
-            muted   = "#4a5568"
-        elif theme == "Graphite":
-            bg      = "#111316"
-            surface = "#18191d"
-            raised  = "#1f2023"
-            border  = "#2a2b30"
-            text    = "#e4e7ec"
-            sub     = "#7e8795"
-            muted   = "#4a4f5a"
-        else:   # Obsidian — default
-            bg      = "#0c0e13"
-            surface = "#12151c"
-            raised  = "#181c25"
-            border  = "#222736"
-            text    = "#e9edf5"
-            sub     = "#7b8698"
-            muted   = "#414d5e"
+        try:
+            from .ui.tokens import build_stylesheet
+            self.setStyleSheet(build_stylesheet(self.settings))
+        except Exception as exc:
+            print(f"[talven] stylesheet error: {exc}", flush=True)
 
-        accent_map = {
-            "Electric Blue": "#4d8fff",
-            "Violet":        "#8b6fff",
-            "Cyan":          "#2ec8d8",
-            "Emerald":       "#2ecc8a",
-            "Amber":         "#e8a84e",
-        }
-        accent      = accent_map.get(accent_name, "#4d8fff")
-        accent_dim  = accent + "22"   # 13% alpha overlay
-        accent_soft = accent + "18"   # hover glow
-
-        # ── Density ─────────────────────────────────────────────
-        # Compact / Comfortable / Spacious changes chrome sizing, not fonts.
-        density = self.settings.get("density", "Comfortable")
-        if density == "Compact":
-            side_width, side_spacing = 180, 2
-        elif density == "Spacious":
-            side_width, side_spacing = 244, 8
-        else:
-            side_width, side_spacing = 212, 4
-        if hasattr(self, "sidebar"):
-            self.sidebar.setFixedWidth(side_width)
-            try:
-                self.sidebar.layout().setSpacing(side_spacing)
-            except Exception:
-                pass
-
-        # ── Master stylesheet ─────────────────────────────────────────
-        ss = f"""
-/* ── Reset ──────────────────────────────────────────────────── */
-* {{
-    font-family: "Segoe UI", "Segoe UI Emoji", "Apple Color Emoji", system-ui, sans-serif;
-    font-size: {fs}px;
-    outline: none;
-}}
-
-QMainWindow, QWidget#Root {{
-    background: {bg};
-    color: {text};
-}}
-
-QStatusBar {{
-    background: {surface};
-    color: {muted};
-    border-top: 1px solid {border};
-    font-size: {fs - 1}px;
-    padding: 2px 8px;
-}}
-
-QScrollBar:vertical {{
-    background: transparent;
-    width: 6px;
-    margin: 0;
-}}
-QScrollBar::handle:vertical {{
-    background: {border};
-    border-radius: 3px;
-    min-height: 32px;
-}}
-QScrollBar::handle:vertical:hover {{
-    background: {muted};
-}}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
-
-QScrollBar:horizontal {{
-    background: transparent;
-    height: 6px;
-    margin: 0;
-}}
-QScrollBar::handle:horizontal {{
-    background: {border};
-    border-radius: 3px;
-}}
-QScrollBar::handle:horizontal:hover {{
-    background: {muted};
-}}
-QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
-
-/* ── Header ──────────────────────────────────────────────────── */
-QFrame#Header {{
-    background: {surface};
-    border-bottom: 1px solid {border};
-    min-height: 52px;
-    max-height: 52px;
-}}
-
-QLabel#Brand {{
-    font-size: {fs + 6}px;
-    font-weight: 700;
-    letter-spacing: -0.5px;
-    color: {text};
-}}
-
-QLabel#BrandSub {{
-    font-size: 8px;
-    font-weight: 600;
-    letter-spacing: 1.8px;
-    color: {muted};
-    padding-left: 4px;
-    padding-top: 3px;
-}}
-
-QLabel#BrandMark {{ background: transparent; }}
-
-QLabel#AIStatus {{
-    color: {muted};
-    font-size: {fs - 1}px;
-    font-weight: 600;
-    padding: 5px 10px;
-    border-radius: 6px;
-}}
-
-QLabel#AIStatus[ready="true"] {{
-    color: {accent};
-    background: {accent_dim};
-}}
-
-QToolButton#HeaderProject {{
-    color: {sub};
-    font-size: {fs - 1}px;
-    padding: 5px 12px;
-    background: {raised};
-    border: 1px solid {border};
-    border-radius: 6px;
-}}
-QToolButton#HeaderProject:hover {{ border-color: {accent}; color: {text}; }}
-
-QToolButton#HeaderButton {{
-    background: transparent;
-    border: none;
-    border-radius: 6px;
-    padding: 6px 9px;
-    color: {sub};
-    font-size: {fs + 2}px;
-}}
-QToolButton#HeaderButton:hover {{
-    background: {raised};
-    color: {text};
-}}
-
-/* ── Sidebar ─────────────────────────────────────────────────── */
-QFrame#Sidebar {{
-    background: {surface};
-    border-right: 1px solid {border};
-}}
-
-QPushButton#NewChatButton {{
-    background: {accent};
-    color: #ffffff;
-    border: none;
-    border-radius: 8px;
-    padding: 10px 0;
-    font-weight: 700;
-    font-size: {fs}px;
-    margin-bottom: 8px;
-}}
-QPushButton#NewChatButton:hover {{
-    background: {accent};
-    opacity: 0.9;
-}}
-QPushButton#NewChatButton:pressed {{
-    background: {accent};
-}}
-
-QPushButton#NavButton {{
-    background: transparent;
-    border: none;
-    border-radius: 7px;
-    padding: 9px 12px;
-    text-align: left;
-    color: {sub};
-    font-weight: 500;
-    font-size: {fs}px;
-}}
-QPushButton#NavButton:hover {{
-    background: {raised};
-    color: {text};
-}}
-QPushButton#NavButton[active="true"] {{
-    background: {accent_dim};
-    color: {accent};
-    font-weight: 600;
-}}
-
-QLabel#NavSection {{
-    color: {muted};
-    font-size: {fs - 4}px;
-    font-weight: 700;
-    letter-spacing: 1.6px;
-    padding: 13px 10px 3px 10px;
-}}
-
-QFrame#SidebarCard {{
-    background: {raised};
-    border: 1px solid {border};
-    border-radius: 10px;
-}}
-
-QLabel#SidebarCardLabel {{
-    font-size: 9px;
-    font-weight: 700;
-    letter-spacing: 2px;
-    color: {muted};
-    text-transform: uppercase;
-}}
-
-QToolButton#ChatAction, QToolButton#DangerAction {{
-    background: transparent;
-    color: {sub};
-    border: 1px solid transparent;
-    border-radius: 6px;
-    padding: 6px 8px;
-    font-size: {fs - 2}px;
-}}
-QToolButton#ChatAction:hover {{
-    background: {raised};
-    color: {text};
-    border-color: {border};
-}}
-QToolButton#DangerAction:hover {{
-    background: #d14b4b22;
-    color: #ff8d8d;
-    border-color: #d14b4b66;
-}}
-
-/* Compact icon-only composer buttons */
-QToolButton#PrimaryButton {{
-    background: {accent};
-    color: #ffffff;
-    border: none;
-    border-radius: 8px;
-    font-size: 15px;
-}}
-QToolButton#PrimaryButton:hover {{ background: {accent}; }}
-QToolButton#PrimaryButton:pressed {{ background: {accent}; }}
-QToolButton#PrimaryButton:disabled {{ background: {muted}; color: {surface}; }}
-QToolButton#ComposerAction {{
-    background: transparent;
-    color: {sub};
-    border: 1px solid transparent;
-    border-radius: 7px;
-    font-size: 15px;
-}}
-QToolButton#ComposerAction:hover {{
-    background: {raised};
-    color: {text};
-    border-color: {border};
-}}
-QToolButton#ModeButton {{
-    background: transparent;
-    color: {sub};
-    border: 1px solid {border};
-    border-radius: 6px;
-    padding: 2px 8px;
-    font-size: 11px;
-    font-weight: 600;
-}}
-QToolButton#ModeButton:checked {{
-    background: #e8a84e22;
-    border-color: #e8a84e;
-    color: #e8a84e;
-}}
-QToolButton#ModeButton:hover {{
-    border-color: {accent};
-    color: {text};
-}}
-
-/* Attachment chips live inside the composer, each with its own ✕ */
-QFrame#AttachChip {{
-    background: {raised};
-    border: 1px solid {border};
-    border-radius: 8px;
-}}
-QToolButton#ChipX {{
-    background: transparent;
-    color: {muted};
-    border: none;
-    border-radius: 4px;
-    font-size: 11px;
-    font-weight: 700;
-}}
-QToolButton#ChipX:hover {{
-    background: #e84e4e33;
-    color: #e84e4e;
-}}
-
-/* ── Inspector (right panel) ─────────────────────────────────── */
-QFrame#Inspector {{
-    background: {surface};
-    border-left: 1px solid {border};
-}}
-
-QFrame#InfoCard {{
-    background: {raised};
-    border: 1px solid {border};
-    border-radius: 10px;
-}}
-
-/* ── Generic widgets ─────────────────────────────────────────── */
-QPushButton {{
-    background: {raised};
-    color: {text};
-    border: 1px solid {border};
-    border-radius: 7px;
-    padding: 8px 14px;
-    font-weight: 500;
-}}
-QPushButton:hover {{
-    background: {raised};
-    border-color: {accent};
-    color: {text};
-}}
-QPushButton:pressed {{
-    background: {accent_dim};
-    border-color: {accent};
-}}
-QPushButton:disabled {{
-    color: {muted};
-    border-color: {border};
-    background: {raised};
-}}
-
-QPushButton#PrimaryButton {{
-    background: {accent};
-    color: #ffffff;
-    border: none;
-    font-weight: 700;
-    padding: 10px 18px;
-    border-radius: 8px;
-}}
-QPushButton#PrimaryButton:hover {{
-    background: {accent};
-}}
-QPushButton#DangerButton {{
-    background: #9f3636;
-    color: #ffffff;
-    border: 1px solid #d45b5b;
-    font-weight: 700;
-}}
-QPushButton#DangerButton:hover {{ background: #bd4242; border-color: #f08080; }}
-QPushButton#PrimaryButton:pressed {{
-    background: {accent};
-}}
-QPushButton#PrimaryButton:disabled {{
-    background: {muted};
-    color: {surface};
-}}
-
-QLineEdit {{
-    background: {raised};
-    color: {text};
-    border: 1px solid {border};
-    border-radius: 7px;
-    padding: 8px 10px;
-    selection-background-color: {accent};
-}}
-QLineEdit:focus {{
-    border-color: {accent};
-    background: {raised};
-}}
-QLineEdit::placeholder {{
-    color: {muted};
-}}
-
-QTextEdit {{
-    background: {raised};
-    color: {text};
-    border: 1px solid {border};
-    border-radius: 7px;
-    padding: 8px 10px;
-    selection-background-color: {accent};
-}}
-QTextEdit:focus {{
-    border-color: {accent};
-}}
-QTextEdit#TerminalOutput {{
-    background: #090d14;
-    color: #d9e7f5;
-    border: 1px solid {border};
-    border-radius: 8px;
-    padding: 12px;
-    font-family: "Cascadia Code", "Consolas", monospace;
-    font-size: {max(10, fs - 1)}pt;
-    selection-background-color: {accent};
-}}
-QFrame#TaskRunCard {{
-    background: {raised};
-    border: 1px solid {border};
-    border-left: 3px solid {accent};
-    border-radius: 9px;
-}}
-QLabel#RunTitle {{ color: {text}; font-size: {fs + 1}pt; font-weight: 600; }}
-QLabel#RunStatus {{ color: {accent}; font-weight: 600; padding: 3px 7px; }}
-
-QTextBrowser {{
-    background: transparent;
-    color: {text};
-    border: none;
-    selection-background-color: {accent};
-}}
-
-QComboBox {{
-    background: {raised};
-    color: {text};
-    border: 1px solid {border};
-    border-radius: 7px;
-    padding: 7px 10px;
-    min-width: 120px;
-}}
-QComboBox:hover {{ border-color: {accent}; }}
-QComboBox::drop-down {{ border: none; width: 24px; }}
-QComboBox QAbstractItemView {{
-    background: {surface};
-    color: {text};
-    border: 1px solid {border};
-    selection-background-color: {accent_dim};
-    selection-color: {text};
-    padding: 4px;
-}}
-
-QSpinBox {{
-    background: {raised};
-    color: {text};
-    border: 1px solid {border};
-    border-radius: 7px;
-    padding: 7px 10px;
-}}
-QSpinBox:focus {{ border-color: {accent}; }}
-
-QCheckBox {{
-    color: {text};
-    spacing: 8px;
-}}
-QCheckBox::indicator {{
-    width: 16px;
-    height: 16px;
-    border: 1px solid {border};
-    border-radius: 4px;
-    background: {raised};
-}}
-QCheckBox::indicator:checked {{
-    background: {accent};
-    border-color: {accent};
-}}
-
-QTabWidget::pane {{
-    border: 1px solid {border};
-    border-radius: 8px;
-    background: {surface};
-    top: -1px;
-}}
-QTabBar::tab {{
-    background: transparent;
-    color: {sub};
-    border: none;
-    padding: 9px 18px;
-    font-weight: 500;
-    border-bottom: 2px solid transparent;
-}}
-QTabBar::tab:selected {{
-    color: {text};
-    border-bottom: 2px solid {accent};
-    font-weight: 600;
-}}
-QTabBar::tab:hover {{
-    color: {text};
-}}
-
-QListWidget {{
-    background: transparent;
-    border: none;
-    color: {text};
-    outline: none;
-}}
-QListWidget::item {{
-    padding: 9px 12px;
-    border-radius: 7px;
-    color: {sub};
-}}
-QListWidget::item:hover {{
-    background: {raised};
-    color: {text};
-}}
-QListWidget::item:selected {{
-    background: {accent_dim};
-    color: {accent};
-    font-weight: 600;
-}}
-
-QTreeWidget {{
-    background: transparent;
-    border: none;
-    color: {text};
-    outline: none;
-}}
-QTreeWidget::item {{
-    padding: 5px 4px;
-    border-radius: 5px;
-    color: {sub};
-}}
-QTreeWidget::item:hover {{
-    background: {raised};
-    color: {text};
-}}
-QTreeWidget::item:selected {{
-    background: {accent_dim};
-    color: {accent};
-}}
-QTreeWidget::branch {{ background: transparent; }}
-
-QScrollArea {{
-    background: transparent;
-    border: none;
-}}
-
-QGroupBox {{
-    color: {sub};
-    border: 1px solid {border};
-    border-radius: 8px;
-    margin-top: 14px;
-    padding-top: 8px;
-    font-weight: 600;
-    font-size: {fs - 1}px;
-}}
-QGroupBox::title {{
-    subcontrol-origin: margin;
-    left: 12px;
-    padding: 0 6px;
-    color: {muted};
-}}
-
-QDialog {{
-    background: {bg};
-}}
-
-/* ── Labels ──────────────────────────────────────────────────── */
-QLabel {{
-    color: {text};
-    background: transparent;
-}}
-QLabel#Muted     {{ color: {muted}; }}
-QLabel#Sub       {{ color: {sub};   }}
-QLabel#SmallLabel {{
-    color: {muted};
-    font-size: {fs - 3}px;
-    font-weight: 700;
-    letter-spacing: 1.8px;
-    text-transform: uppercase;
-}}
-QLabel#PanelTitle, QLabel#SectionTitle {{
-    font-size: {fs + 2}px;
-    font-weight: 700;
-    color: {text};
-}}
-QLabel#PageTitle {{
-    font-size: {fs + 12}px;
-    font-weight: 700;
-    color: {text};
-    letter-spacing: -0.5px;
-}}
-QLabel#ModelName {{
-    font-size: {fs + 1}px;
-    font-weight: 600;
-    color: {text};
-}}
-QLabel#CardTitle {{
-    font-size: {fs + 1}px;
-    font-weight: 600;
-    color: {text};
-}}
-QLabel#StatValue {{
-    font-size: {fs + 14}px;
-    font-weight: 700;
-    color: {text};
-    letter-spacing: -1px;
-}}
-QLabel#HeroTitle {{
-    font-size: {fs + 16}px;
-    font-weight: 800;
-    color: {text};
-    letter-spacing: -1px;
-}}
-QLabel#HeroSubtitle {{
-    font-size: {fs + 1}px;
-    color: {sub};
-    line-height: 1.6;
-}}
-QLabel#ConversationTitle {{
-    font-size: {fs + 5}px;
-    font-weight: 700;
-    color: {text};
-    letter-spacing: -0.3px;
-}}
-QLabel#MessageName {{
-    font-size: {fs - 1}px;
-    font-weight: 700;
-    color: {accent};
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    padding-bottom: 2px;
-}}
-QLabel#ToolName {{
-    font-weight: 600;
-    color: {text};
-    font-size: {fs}px;
-}}
-QLabel#ToolStatus {{
-    font-size: {fs - 2}px;
-    font-weight: 600;
-    color: {accent};
-    letter-spacing: 0.5px;
-}}
-QLabel#AIStatusLabel {{
-    color: {muted};
-    font-size: {fs - 1}px;
-}}
-
-/* ── Home page ───────────────────────────────────────────────── */
-QFrame#Hero {{
-    background: {surface};
-    border: 1px solid {border};
-    border-radius: 14px;
-}}
-
-QFrame#StatCard {{
-    background: {surface};
-    border: 1px solid {border};
-    border-radius: 12px;
-}}
-QFrame#StatCard:hover {{
-    border-color: {accent};
-}}
-
-/* ── Chat ────────────────────────────────────────────────────── */
-QFrame#ChatListPanel {{
-    background: {surface};
-    border: none;
-    border-right: 1px solid {border};
-}}
-
-QFrame#ConversationPanel {{
-    background: transparent;
-}}
-
-QScrollArea#ChatScroll {{
-    background: transparent;
-    border: none;
-}}
-
-QFrame#Composer {{
-    background: {surface};
-    border: 1px solid {border};
-    border-radius: 12px;
-}}
-QFrame#Composer:focus-within {{
-    border-color: {accent};
-}}
-
-/* Message cards */
-QFrame#UserMessage {{
-    background: {raised};
-    border: 1px solid {border};
-    border-radius: 12px;
-    margin-left: 48px;
-}}
-QFrame#AssistantMessage {{
-    background: {surface};
-    border: 1px solid {border};
-    border-radius: 12px;
-    margin-right: 48px;
-}}
-
-QTextBrowser#MessageText {{
-    background: transparent;
-    border: none;
-    color: {text};
-    padding: 0;
-    font-size: {fs}px;
-    line-height: 1.7;
-}}
-
-/* ── Projects ────────────────────────────────────────────────── */
-QFrame#ExplorerPanel {{
-    background: {surface};
-    border: none;
-    border-right: 1px solid {border};
-}}
-QFrame#PreviewPanel {{
-    background: {surface};
-    border: 1px solid {border};
-    border-radius: 10px;
-}}
-QTextBrowser#CodePreview {{
-    font-family: "Cascadia Code", "Fira Code", "Consolas", monospace;
-    font-size: {fs - 1}px;
-    background: {raised};
-    border: none;
-    border-radius: 8px;
-    padding: 14px;
-    color: {text};
-    line-height: 1.6;
-}}
-
-/* ── Tool cards ──────────────────────────────────────────────── */
-QFrame#ToolCard {{
-    background: {surface};
-    border: 1px solid {border};
-    border-radius: 10px;
-    padding: 4px;
-}}
-QFrame#ToolCard:hover {{
-    border-color: {accent};
-    background: {raised};
-}}
-
-/* ── Toast ───────────────────────────────────────────────────── */
-QPushButton#CardAction {{
-    background: transparent;
-    border: none;
-    color: {muted};
-    font-size: {fs - 3}px;
-    padding: 2px 5px;
-    border-radius: 4px;
-}}
-QPushButton#CardAction:hover {{
-    background: {raised};
-    color: {text};
-}}
-QPushButton#JumpButton {{
-    background: {surface};
-    border: 1px solid {border};
-    border-radius: 12px;
-    color: {sub};
-    font-size: {fs - 2}px;
-    font-weight: 600;
-}}
-QPushButton#JumpButton:hover {{
-    border-color: {accent};
-    color: {accent};
-}}
-QPushButton#ModeButton {{
-    background: transparent;
-    color: {sub};
-    border: 1px solid {border};
-    border-radius: 6px;
-    padding: 5px 10px;
-    font-size: 11px;
-    font-weight: 600;
-}}
-QPushButton#ModeButton:checked {{
-    background: #e8a84e22;
-    border-color: #e8a84e;
-    color: #e8a84e;
-}}
-QPushButton#ModeButton:hover {{
-    border-color: {accent};
-    color: {text};
-}}
-
-QLabel#EliteBanner {{
-    color: #e8a84e;
-    background: #e8a84e14;
-    border: 1px solid #e8a84e44;
-    border-radius: 6px;
-    padding: 4px 12px;
-    font-weight: 700;
-    font-size: {fs - 1}px;
-    letter-spacing: 2px;
-}}
-
-QFrame#Toast {{
-    background: {surface};
-    border: 1px solid {accent};
-    border-radius: 10px;
-}}
-
-/* ── Progress ────────────────────────────────────────────────── */
-QProgressBar {{
-    border: none;
-    background: {raised};
-    border-radius: 3px;
-    max-height: 4px;
-}}
-QProgressBar::chunk {{
-    background: {accent};
-    border-radius: 3px;
-}}
-
-/* ── Form rows ───────────────────────────────────────────────── */
-QFormLayout QLabel {{
-    color: {sub};
-    font-size: {fs}px;
-    padding-right: 8px;
-}}
-"""
-
-        self.setStyleSheet(ss)
+        try:
+            collapsed = bool(self.settings.get("sidebar_collapsed", False))
+            if collapsed and hasattr(self, "sidebar"):
+                self._ui_shell.collapse_sidebar(self, True)
+        except Exception:
+            pass
 
     def refresh_style(self, widget):
         widget.style().unpolish(widget)

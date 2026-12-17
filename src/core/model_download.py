@@ -167,6 +167,65 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _finalize_download(partial: Path, target: Path, item: DownloadFile) -> None:
+    """Verify the downloaded bytes and atomically place them at ``target``.
+
+    When the local Rust engine is built, verification (size + SHA-256) and
+    atomic placement happen inside ``talven-engine`` so a crash mid-placement
+    can never publish a truncated file.  The Python path remains as a fallback
+    for unbuilt developer checkouts and is covered by the same tests.
+    """
+    engine = None
+    if not os.environ.get("TALVEN_DISABLE_RUST_ENGINE"):
+        try:
+            from src.core.talven_engine import TalvenEngineClient
+
+            candidate = TalvenEngineClient()
+            if candidate.available:
+                engine = candidate
+        except Exception:
+            engine = None
+    if engine is not None:
+        result = engine.verify_and_place(
+            partial,
+            target,
+            expected_size=item.size or None,
+            expected_sha256=item.sha256,
+            remove_on_mismatch=True,
+        )
+        if result.get("ok"):
+            return
+        code = str(result.get("error_code") or "")
+        if code == "checksum_mismatch":
+            partial.unlink(missing_ok=True)
+            raise DownloadError(
+                "checksum_mismatch",
+                "The downloaded file did not match the registry checksum and was removed.",
+            )
+        if code == "size_mismatch":
+            partial.unlink(missing_ok=True)
+            raise DownloadError(
+                "size_mismatch",
+                "The downloaded file size did not match the registry metadata and was removed.",
+            )
+        if code == "timeout":
+            raise DownloadError("timeout", "Verifying the downloaded file timed out.")
+        if code in {"io_error", "not_found"}:
+            raise DownloadError("io_error", str(result.get("error") or "Could not store the downloaded file."))
+        # Engine-unavailable / unknown failure: fall through to the Python path.
+    if item.sha256:
+        actual = _sha256(partial)
+        if actual.lower() != item.sha256.lower():
+            partial.unlink(missing_ok=True)
+            raise DownloadError(
+                "checksum_mismatch",
+                "The downloaded file did not match the registry checksum and was removed.",
+            )
+        os.replace(partial, target)
+    else:
+        os.replace(partial, target)
+
+
 def _download_one(
     item: DownloadFile,
     *,
@@ -256,18 +315,10 @@ def _download_one(
             "incomplete",
             f"Only {partial.stat().st_size} of {item.size} bytes arrived; retry to resume.",
         )
+    _finalize_download(partial, target, item)
     if item.sha256:
-        actual = _sha256(partial)
-        if actual.lower() != item.sha256.lower():
-            partial.unlink(missing_ok=True)
-            raise DownloadError(
-                "checksum_mismatch",
-                "The downloaded file did not match the registry checksum and was removed.",
-            )
-        os.replace(partial, target)
         item.status = "verified"
     else:
-        os.replace(partial, target)
         item.status = "present"
     item.downloaded = target.stat().st_size
     return item

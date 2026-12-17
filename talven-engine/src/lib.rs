@@ -6,13 +6,14 @@
 //! portable to a future desktop UI.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::fs;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -20,8 +21,51 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+pub mod catalog;
+pub mod fit;
+pub mod hash;
+pub mod journal;
+pub mod workspace;
+
 pub const ENGINE_NAME: &str = "talven-engine";
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Version 1 was the original four-field request.  Version 2 adds optional
+/// `protocol_version`, typed `params`, per-request `timeout_ms`, explicit
+/// `error_code`s and a `result` payload while remaining a strict superset of
+/// version 1 (older clients omit the new fields and keep working).
+pub const PROTOCOL_VERSION: u32 = 2;
+pub const SUPPORTED_PROTOCOL_VERSIONS: &[u32] = &[1, 2];
+
+/// Every action the engine understands.  Kept in one place so the
+/// `capabilities` action and documentation cannot drift apart.
+pub const ACTIONS: &[&str] = &[
+    "health",
+    "status",
+    "models",
+    "ping",
+    "capabilities",
+    "replace_models",
+    "start_model",
+    "stop_model",
+    "stop_all",
+    "refresh_model_health",
+    "shutdown",
+    "hash_file",
+    "verify_and_place",
+    "atomic_write",
+    "estimate_fit",
+    "select_model_file",
+    "normalize_model",
+    "workspace_index",
+    "workspace_search",
+    "journal_append",
+    "journal_read",
+    "journal_recover",
+    "checkpoint_save",
+    "checkpoint_load",
+    "recovery_report",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -184,12 +228,26 @@ impl EngineState {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct Request {
+    #[serde(default)]
     pub id: Option<String>,
+    #[serde(default)]
     pub action: String,
+    #[serde(default)]
     pub models: Option<Vec<ModelRecord>>,
+    #[serde(default)]
     pub model_id: Option<String>,
+    /// Optional wire protocol version.  Omitted means 1.
+    #[serde(default)]
+    pub protocol_version: Option<u32>,
+    /// Typed action parameters; non-state actions read their inputs here.
+    #[serde(default)]
+    pub params: Option<Value>,
+    /// Advisory per-request deadline in milliseconds.  The client enforces
+    /// it by terminating the short-lived engine process if exceeded.
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -199,9 +257,267 @@ pub struct Response {
     pub event: &'static str,
     pub state: Option<EngineState>,
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    pub protocol_version: u32,
+}
+
+impl Response {
+    fn tool_ok(id: Option<String>, event: &'static str, result: Value) -> Self {
+        Self {
+            id,
+            ok: true,
+            event,
+            state: None,
+            error: None,
+            error_code: None,
+            result: Some(result),
+            protocol_version: PROTOCOL_VERSION,
+        }
+    }
+
+    fn tool_error(
+        id: Option<String>,
+        code: &str,
+        message: impl Into<String>,
+        details: Option<Value>,
+    ) -> Self {
+        Self {
+            id,
+            ok: false,
+            event: "engine_error",
+            state: None,
+            error: Some(message.into()),
+            error_code: Some(code.to_owned()),
+            result: details,
+            protocol_version: PROTOCOL_VERSION,
+        }
+    }
+}
+
+fn dispatch_tool(request: &Request) -> Option<Response> {
+    let id = request.id.clone();
+    let params = request.params.clone().unwrap_or_else(|| json!({}));
+    match request.action.as_str() {
+        "ping" => Some(Response::tool_ok(
+            id,
+            "pong",
+            json!({
+                "engine": ENGINE_NAME,
+                "version": ENGINE_VERSION,
+                "protocol_version": PROTOCOL_VERSION,
+                "product": "Talven",
+            }),
+        )),
+        "capabilities" => Some(Response::tool_ok(
+            id,
+            "engine_capabilities",
+            json!({
+                "engine": ENGINE_NAME,
+                "version": ENGINE_VERSION,
+                "protocol_version": PROTOCOL_VERSION,
+                "supported_protocol_versions": SUPPORTED_PROTOCOL_VERSIONS,
+                "actions": ACTIONS,
+                "transports": ["stdio_jsonl"],
+                "features": {
+                    "model_lifecycle": true,
+                    "hashing": true,
+                    "atomic_placement": true,
+                    "fit_estimation": true,
+                    "catalogue_normalization": true,
+                    "workspace_index": true,
+                    "workspace_search": true,
+                    "event_journal": true,
+                    "checkpoints": true,
+                    "recovery_report": true,
+                },
+            }),
+        )),
+        "hash_file" => {
+            let Some(source) = params.get("path").and_then(Value::as_str) else {
+                return Some(Response::tool_error(
+                    id,
+                    "invalid_params",
+                    "hash_file requires params.path",
+                    None,
+                ));
+            };
+            let timeout = params
+                .get("timeout_ms")
+                .and_then(Value::as_u64)
+                .or(request.timeout_ms)
+                .map(Duration::from_millis);
+            match hash::hash_file(Path::new(source), timeout) {
+                Ok((digest, size)) => Some(Response::tool_ok(
+                    id,
+                    "hash_file",
+                    json!({"path": source, "sha256": digest, "size": size}),
+                )),
+                Err((code, message)) => Some(Response::tool_error(id, &code, message, None)),
+            }
+        }
+        "verify_and_place" => match hash::verify_and_place(&params) {
+            Ok(result) => Some(Response::tool_ok(id, "verified_placed", result)),
+            Err((code, message, details)) => {
+                Some(Response::tool_error(id, &code, message, Some(details)))
+            }
+        },
+        "atomic_write" => {
+            let Some(path) = params.get("path").and_then(Value::as_str) else {
+                return Some(Response::tool_error(
+                    id,
+                    "invalid_params",
+                    "atomic_write requires params.path",
+                    None,
+                ));
+            };
+            let Some(data) = params.get("data").and_then(Value::as_str) else {
+                return Some(Response::tool_error(
+                    id,
+                    "invalid_params",
+                    "atomic_write requires string params.data",
+                    None,
+                ));
+            };
+            match hash::atomic_write(Path::new(path), data.as_bytes()) {
+                Ok(()) => Some(Response::tool_ok(
+                    id,
+                    "atomic_write",
+                    json!({"path": path, "bytes": data.len(), "written": true}),
+                )),
+                Err(message) => Some(Response::tool_error(id, "io_error", message, None)),
+            }
+        }
+        "estimate_fit" => {
+            let files = params
+                .get("files")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let hardware = params.get("hardware").cloned().unwrap_or_else(|| json!({}));
+            let context = params.get("context_size").and_then(Value::as_i64);
+            Some(Response::tool_ok(
+                id,
+                "model_fit",
+                fit::estimate_fit(&files, context, &hardware),
+            ))
+        }
+        "select_model_file" => {
+            let files = params
+                .get("files")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let hardware = params.get("hardware").cloned().unwrap_or_else(|| json!({}));
+            let context = params.get("context_size").and_then(Value::as_i64);
+            let preferred = params
+                .get("preferred_quant")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let allow_low = params
+                .get("allow_low_memory")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let result = fit::select_model_file(&files, context, &hardware, preferred, allow_low);
+            Some(Response::tool_ok(
+                id,
+                "model_selected",
+                result.unwrap_or(Value::Null),
+            ))
+        }
+        "normalize_model" => {
+            let payload = params.get("payload").cloned().unwrap_or(Value::Null);
+            let with_files = params
+                .get("with_files")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            match catalog::normalize_model(&payload, with_files) {
+                Ok(mut summary) => {
+                    if params
+                        .get("with_fit")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        let hardware = params.get("hardware").cloned().unwrap_or_else(|| json!({}));
+                        catalog::attach_fit(&mut summary, &hardware);
+                    }
+                    Some(Response::tool_ok(id, "model_normalized", summary))
+                }
+                Err((code, message)) => Some(Response::tool_error(id, &code, message, None)),
+            }
+        }
+        "workspace_index" => match workspace::index_workspace(&params) {
+            Ok(result) => Some(Response::tool_ok(id, "workspace_indexed", result)),
+            Err((code, message)) => Some(Response::tool_error(id, &code, message, None)),
+        },
+        "workspace_search" => match workspace::search_workspace(&params) {
+            Ok(result) => Some(Response::tool_ok(id, "workspace_search_results", result)),
+            Err((code, message)) => Some(Response::tool_error(id, &code, message, None)),
+        },
+        "journal_append" => match journal::journal_append(&params) {
+            Ok(result) => Some(Response::tool_ok(id, "journal_appended", result)),
+            Err((code, message)) => Some(Response::tool_error(id, &code, message, None)),
+        },
+        "journal_read" => match journal::journal_read(&params) {
+            Ok(result) => Some(Response::tool_ok(id, "journal_read", result)),
+            Err((code, message)) => Some(Response::tool_error(id, &code, message, None)),
+        },
+        "journal_recover" => match journal::journal_recover(&params) {
+            Ok(result) => Some(Response::tool_ok(id, "journal_recovered", result)),
+            Err((code, message)) => Some(Response::tool_error(id, &code, message, None)),
+        },
+        "checkpoint_save" => match journal::checkpoint_save(&params) {
+            Ok(result) => Some(Response::tool_ok(id, "checkpoint_saved", result)),
+            Err((code, message)) => Some(Response::tool_error(id, &code, message, None)),
+        },
+        "checkpoint_load" => match journal::checkpoint_load(&params) {
+            Ok(result) => Some(Response::tool_ok(id, "checkpoint_loaded", result)),
+            Err((code, message)) => Some(Response::tool_error(id, &code, message, None)),
+        },
+        "recovery_report" => match journal::recovery_report(&params) {
+            Ok(result) => Some(Response::tool_ok(id, "recovery_report", result)),
+            Err((code, message)) => Some(Response::tool_error(id, &code, message, None)),
+        },
+        _ => None,
+    }
 }
 
 pub fn handle_request(state: &mut EngineState, request: Request) -> Response {
+    if let Some(version) = request.protocol_version {
+        if !SUPPORTED_PROTOCOL_VERSIONS.contains(&version) {
+            return engine_error_code(
+                request.id.clone(),
+                "unsupported_protocol",
+                format!(
+                    "Unsupported protocol_version {version}; this engine supports {}.",
+                    SUPPORTED_PROTOCOL_VERSIONS
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+    }
+    if let Some(response) = dispatch_tool(&request) {
+        return response;
+    }
+    let action_name = request.action.clone();
+    let started = Instant::now();
+    let response = handle_core_request(state, request);
+    let elapsed = started.elapsed().as_millis();
+    if elapsed > 250 || std::env::var("TALVEN_ENGINE_TRACE").is_ok() {
+        eprintln!(
+            "talven-engine: action={} event={} ok={} elapsed_ms={elapsed}",
+            action_name, response.event, response.ok
+        );
+    }
+    response
+}
+
+fn handle_core_request(state: &mut EngineState, request: Request) -> Response {
     match request.action.as_str() {
         "health" | "status" | "models" => Response {
             id: request.id,
@@ -209,6 +525,9 @@ pub fn handle_request(state: &mut EngineState, request: Request) -> Response {
             event: "engine_status",
             state: Some(state.clone()),
             error: None,
+            error_code: None,
+            result: None,
+            protocol_version: PROTOCOL_VERSION,
         },
         "replace_models" => match request.models {
             Some(models) => {
@@ -219,6 +538,9 @@ pub fn handle_request(state: &mut EngineState, request: Request) -> Response {
                     event: "models_updated",
                     state: Some(state.clone()),
                     error: None,
+                    error_code: None,
+                    result: None,
+                    protocol_version: PROTOCOL_VERSION,
                 }
             }
             None => Response {
@@ -227,6 +549,9 @@ pub fn handle_request(state: &mut EngineState, request: Request) -> Response {
                 event: "engine_error",
                 state: None,
                 error: Some("replace_models requires a models array".to_owned()),
+                error_code: None,
+                result: None,
+                protocol_version: PROTOCOL_VERSION,
             },
         },
         "start_model" => match request.model_id {
@@ -246,6 +571,9 @@ pub fn handle_request(state: &mut EngineState, request: Request) -> Response {
                 event: "model_health_updated",
                 state: Some(state.clone()),
                 error: None,
+                error_code: None,
+                result: None,
+                protocol_version: PROTOCOL_VERSION,
             }
         }
         _ => Response {
@@ -254,6 +582,9 @@ pub fn handle_request(state: &mut EngineState, request: Request) -> Response {
             event: "engine_error",
             state: None,
             error: Some(format!("Unknown Talven engine action: {}", request.action)),
+            error_code: None,
+            result: None,
+            protocol_version: PROTOCOL_VERSION,
         },
     }
 }
@@ -265,7 +596,16 @@ fn engine_error(id: Option<String>, message: impl Into<String>) -> Response {
         event: "engine_error",
         state: None,
         error: Some(message.into()),
+        error_code: None,
+        result: None,
+        protocol_version: PROTOCOL_VERSION,
     }
+}
+
+fn engine_error_code(id: Option<String>, code: &str, message: impl Into<String>) -> Response {
+    let mut response = engine_error(id, message);
+    response.error_code = Some(code.to_owned());
+    response
 }
 
 /// Perform a bounded local HTTP/1.0 GET and return (status code, body).
@@ -508,6 +848,9 @@ fn start_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> R
             event: "model_already_ready",
             state: Some(state.clone()),
             error: None,
+            error_code: None,
+            result: None,
+            protocol_version: PROTOCOL_VERSION,
         };
     }
     if let Some(pid) = state.models[index].pid {
@@ -530,6 +873,9 @@ fn start_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> R
                 event: "model_start_pending",
                 state: Some(state.clone()),
                 error: None,
+                error_code: None,
+                result: None,
+                protocol_version: PROTOCOL_VERSION,
             };
         }
     }
@@ -646,6 +992,9 @@ fn start_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> R
                 event: "model_started",
                 state: Some(state.clone()),
                 error: None,
+                error_code: None,
+                result: None,
+                protocol_version: PROTOCOL_VERSION,
             }
         }
         Err(error) => {
@@ -658,6 +1007,9 @@ fn start_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> R
                 event: "engine_error",
                 state: Some(state.clone()),
                 error: Some(error.to_string()),
+                error_code: None,
+                result: None,
+                protocol_version: PROTOCOL_VERSION,
             }
         }
     }
@@ -678,6 +1030,9 @@ fn stop_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> Re
                 event: "engine_error",
                 state: Some(state.clone()),
                 error: Some(error),
+                error_code: None,
+                result: None,
+                protocol_version: PROTOCOL_VERSION,
             };
         }
     }
@@ -691,6 +1046,9 @@ fn stop_model(state: &mut EngineState, id: Option<String>, model_id: &str) -> Re
         event: "model_stopped",
         state: Some(state.clone()),
         error: None,
+        error_code: None,
+        result: None,
+        protocol_version: PROTOCOL_VERSION,
     }
 }
 
@@ -726,6 +1084,9 @@ fn stop_all_models(state: &mut EngineState, id: Option<String>) -> Response {
             event: "models_stopped",
             state: Some(state.clone()),
             error: None,
+            error_code: None,
+            result: None,
+            protocol_version: PROTOCOL_VERSION,
         }
     } else {
         Response {
@@ -737,6 +1098,9 @@ fn stop_all_models(state: &mut EngineState, id: Option<String>) -> Response {
                 "Some Talven-owned model processes could not be stopped: {}",
                 failures.join("; ")
             )),
+            error_code: None,
+            result: None,
+            protocol_version: PROTOCOL_VERSION,
         }
     }
 }
@@ -801,6 +1165,9 @@ mod tests {
                 action: "status".to_owned(),
                 models: None,
                 model_id: None,
+                params: None,
+                timeout_ms: None,
+                protocol_version: None,
             },
         );
         assert!(response.ok);
@@ -818,6 +1185,9 @@ mod tests {
                 action: "replace_models".to_owned(),
                 models: None,
                 model_id: None,
+                params: None,
+                timeout_ms: None,
+                protocol_version: None,
             },
         );
         assert!(!response.ok);
@@ -903,6 +1273,9 @@ mod tests {
                 action: "stop_all".to_owned(),
                 models: None,
                 model_id: None,
+                params: None,
+                timeout_ms: None,
+                protocol_version: None,
             },
         );
         assert!(response.ok);

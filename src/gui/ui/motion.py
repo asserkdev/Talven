@@ -10,8 +10,10 @@ Design rules:
 from __future__ import annotations
 
 import math
+import weakref
 from typing import Callable, Optional
 
+from PyQt6 import sip
 from PyQt6.QtCore import (
     QEasingCurve, QPoint, QPointF, QRect, QSize, Qt, QTimer, QVariantAnimation,
 )
@@ -45,7 +47,8 @@ def duration(kind: str = "fast") -> int:
 def easing(name: str = "standard") -> QEasingCurve:
     curve = QEasingCurve(QEasingCurve.Type.BezierSpline)
     points = EASING.get(name, EASING["standard"])
-    curve.setCubicBezier(QPointF(*points[:2]), QPointF(*points[2:]))
+    curve.addCubicBezierSegment(
+        QPointF(*points[:2]), QPointF(*points[2:]), QPointF(1.0, 1.0))
     return curve
 
 
@@ -65,9 +68,35 @@ def _run(widget: QWidget, start: float, end: float, ms: int,
     anim.setEndValue(float(end))
     anim.setDuration(int(ms))
     anim.setEasingCurve(easing(curve))
-    anim.valueChanged.connect(lambda value: on_value(float(value)))
+    ref = weakref.ref(widget)
+
+    def _value_changed(value):
+        owner = ref()
+        if owner is None or sip.isdeleted(owner):
+            try:
+                anim.stop()
+            except Exception:
+                pass
+            return
+        try:
+            on_value(float(value))
+        except RuntimeError:
+            pass
+
+    def _finished():
+        owner = ref()
+        if on_done is None:
+            return
+        if owner is None or sip.isdeleted(owner):
+            return
+        try:
+            on_done()
+        except RuntimeError:
+            pass
+
+    anim.valueChanged.connect(_value_changed)
     if on_done:
-        anim.finished.connect(on_done)
+        anim.finished.connect(_finished)
     widget._talven_anim = anim  # keep alive with the widget
     anim.start(QVariantAnimation.DeletionPolicy.DeleteWhenStopped)
     return anim
@@ -119,6 +148,8 @@ class _AnimatedBase:
         start = self._hover_value
 
         def update(value: float) -> None:
+            if sip.isdeleted(self) or self._shadow is None or sip.isdeleted(self._shadow):
+                return
             self._hover_value = value
             self._shadow.setBlurRadius(max(0.0, 16.0 * value))
             self._shadow.setOffset(0, 2.0 * value)
@@ -205,6 +236,8 @@ class IconButton(AnimatedButton):
             return
 
         def update(value: float) -> None:
+            if sip.isdeleted(self):
+                return
             self._angle = value
             self.update()
 
@@ -241,6 +274,8 @@ class LogoButton(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             if not _REDUCE_MOTION:
                 def update(value: float) -> None:
+                    if sip.isdeleted(self):
+                        return
                     self._angle = value
                     self.update()
 
@@ -289,7 +324,7 @@ class LogoButton(QWidget):
             painter.drawArc(rect.adjusted(8, 8, -8, -8), 200 * 16, 110 * 16)
             painter.setBrush(QColor("#eef2fb"))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawEllipse(rect.center(), 2.2, 2.2)
+            painter.drawEllipse(QPointF(rect.center()), 2.2, 2.2)
         painter.end()
 
 
