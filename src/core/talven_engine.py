@@ -18,6 +18,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -67,6 +68,22 @@ class TalvenEngineClient:
         if not self.available:
             return self._failure(
                 "Talven engine is not built yet. Build talven-engine or set TALVEN_ENGINE_BINARY.")
+        started = time.perf_counter()
+        wire_payload = dict(payload)
+        correlation_id = ""
+        try:
+            from src.core import diagnostics as _diagnostics
+            correlation_id = str(payload.get("correlation_id") or
+                                 _diagnostics.current_correlation_id() or "")
+            if correlation_id:
+                wire_payload.setdefault("correlation_id", correlation_id)
+            wire_params = wire_payload.get("params")
+            if isinstance(wire_params, dict) and correlation_id and "correlation_id" not in wire_params:
+                merged = dict(wire_params)
+                merged["correlation_id"] = correlation_id
+                wire_payload["params"] = merged
+        except Exception:
+            correlation_id = ""
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         process = None
         try:
@@ -76,7 +93,7 @@ class TalvenEngineClient:
                 creationflags=flags, cwd=str(ROOT),
             )
             assert process.stdin is not None and process.stdout is not None
-            process.stdin.write(json.dumps(payload) + "\n")
+            process.stdin.write(json.dumps(wire_payload) + "\n")
             process.stdin.close()
 
             box: Dict[str, Any] = {}
@@ -103,6 +120,21 @@ class TalvenEngineClient:
             result = json.loads(line)
             if not isinstance(result, dict):
                 return self._failure("The Talven engine returned an invalid response.")
+            try:
+                from src.core import diagnostics as _diagnostics
+                ok = bool(result.get("ok"))
+                _diagnostics.log_event(
+                    "engine", "engine_request",
+                    f"{payload.get('action', '?')} -> {result.get('event', '?')}",
+                    severity="INFO" if ok else "ERROR",
+                    correlation_id=correlation_id or None,
+                    duration_ms=round((time.perf_counter() - started) * 1000.0, 2),
+                    action=str(payload.get("action", "")),
+                    ok=ok,
+                    error=(None if ok else result.get("error")),
+                )
+            except Exception:
+                pass
             return result
         except Exception as exc:
             return self._failure(str(exc))

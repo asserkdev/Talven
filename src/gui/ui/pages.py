@@ -280,9 +280,9 @@ def build_chat(window) -> QWidget:
     window.stop_button = window.composer.stop_button
     window.chips_container = window.composer.chips_container
     window.chips_row = window.composer.chips_row
-    for _name in ("mode_button", "work_mode_selector",
+    for _name in ("model_button", "mode_button", "work_mode_selector",
                   "coding_workflow_selector", "model_profile_selector",
-                  "model_role_selector", "perf_label", "activity_status"):
+                  "perf_label", "activity_status"):
         setattr(window, _name, getattr(window.composer, _name))
     wrap_layout.addWidget(window.composer)
     root.addWidget(composer_wrap)
@@ -1055,9 +1055,12 @@ def build_agents(window) -> QWidget:
     outer.setSpacing(12)
     _page_header(
         outer, window, "Agents",
-        "Talven's internal systems today; architected for future fleets.",
+        "Internal systems plus the hardware-aware model team that delegates isolated work.",
         actions=[("Reflect now", window.run_reflection, False),
                  ("Refresh", window.refresh_agents, False)])
+    from .model_team import ModelTeamPanel
+    window.agent_team_panel = ModelTeamPanel(window)
+    outer.addWidget(window.agent_team_panel)
     scroll = _scroll()
     window.agents_container = QWidget()
     window.agents_layout = QVBoxLayout(window.agents_container)

@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from src.core.model_catalog import CatalogError, ModelCatalog
-from src.core.model_download import DEFAULT_MODELS_DIR, build_plan, download_model, model_directory
+from src.core.model_download import DEFAULT_MODELS_DIR, _storage_base, build_plan, download_model, model_directory
 from src.core.model_fit import estimate_fit, select_model_file, verdict_label
 
 
@@ -180,7 +180,7 @@ def install_and_use(
     model_id: str,
     *,
     role: str = "coding",
-    base: Path | str = DEFAULT_MODELS_DIR,
+    base: Optional[Path | str] = None,
     token: str = "",
     progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel: Any = None,
@@ -196,6 +196,7 @@ def install_and_use(
     allow_low_memory: bool = False,
 ) -> Dict[str, Any]:
     """Download, validate, register, start, smoke-test and activate one model."""
+    base = _storage_base(base)
     model_id = str(model_id or "").strip()
     if not model_id:
         return {"success": False, "stage": "inspect", "error_code": "invalid_input",
@@ -549,10 +550,11 @@ def _file_sha256(path: Path) -> str:
 def verify_installed_model(
     selection: Optional[Dict[str, Any]],
     *,
-    base: Path | str = DEFAULT_MODELS_DIR,
+    base: Optional[Path | str] = None,
     selection_path: Path | str = DEFAULT_SELECTION_FILE,
 ) -> Dict[str, Any]:
     """Check a previously active model still exists, is GGUF and is intact."""
+    base = _storage_base(base)
     if selection is None:
         selection = read_selection(selection_path)
     if not isinstance(selection, dict) or not selection.get("model_id"):
@@ -605,7 +607,7 @@ def verify_installed_model(
 def reconnect_selection(
     *,
     selection_path: Path | str = DEFAULT_SELECTION_FILE,
-    base: Path | str = DEFAULT_MODELS_DIR,
+    base: Optional[Path | str] = None,
     engine: Any = None,
     ready_timeout: float = 20.0,
     poll_interval: float = 0.5,
@@ -617,6 +619,7 @@ def reconnect_selection(
     Never silently picks a different model.  If the selected model is missing
     or corrupt, returns a precise repair/reselect instruction.
     """
+    base = _storage_base(base)
     selection = read_selection(selection_path)
     verification = verify_installed_model(selection, base=base, selection_path=selection_path)
     if not verification.get("ok"):
@@ -658,9 +661,9 @@ def reconnect_selection(
             "selection": selection}
 
 
-def library_usage(base: Path | str = DEFAULT_MODELS_DIR) -> Dict[str, Any]:
+def library_usage(base: Optional[Path | str] = None) -> Dict[str, Any]:
     """Report per-model disk usage inside Talven's model library only."""
-    root = Path(base)
+    root = _storage_base(base)
     entries: List[Dict[str, Any]] = []
     total = 0
     if root.is_dir():
@@ -696,7 +699,7 @@ def library_usage(base: Path | str = DEFAULT_MODELS_DIR) -> Dict[str, Any]:
 def remove_model(
     model_id: str,
     *,
-    base: Path | str = DEFAULT_MODELS_DIR,
+    base: Optional[Path | str] = None,
     selection_path: Path | str = DEFAULT_SELECTION_FILE,
     engine: Any = None,
     role: str = "",
@@ -705,6 +708,7 @@ def remove_model(
     model_id = str(model_id or "").strip()
     if not model_id:
         return {"success": False, "error": "A model id is required."}
+    base = _storage_base(base)
     root = Path(base).resolve()
     directory = model_directory(model_id, base).resolve()
     try:

@@ -591,6 +591,11 @@ class Agent:
         self.working_mem   = WorkingMemory()
         self.session_state = SessionState.load()
         self.sub_spawner   = SubAgentSpawner(llm_provider, project_path)
+        # Optional hardware-aware Model Orchestrator (Section 20.5), attached
+        # by the desktop controller.  When absent, legacy sub-agent behaviour
+        # remains available unchanged for tests and headless callers.
+        self.model_orchestrator = None
+        self._last_subagent_runs: list = []
         self.task_manager  = TaskManager()
         self.skill_library = SkillLibrary()
         self.capabilities  = default_registry()
@@ -1795,20 +1800,78 @@ class Agent:
                 "message": "Talven self-edit recorded; run tests before relying on the change."}
 
     def _t_sub_agents(self, inputs: Dict) -> Dict:
-        """Spawn multiple sub-agents in parallel for complex tasks."""
+        """Spawn focused sub-agents, using the model orchestrator when attached."""
         tasks_raw = inputs.get("tasks", [])
         if not tasks_raw:
             return {"success": False, "error": "No tasks provided"}
         tasks = []
-        for t in tasks_raw[:4]:  # cap at 4 parallel agents
+        for t in tasks_raw[:8 if self.model_orchestrator is not None else 4]:
             if isinstance(t, dict):
-                tasks.append(SubAgentTask(
-                    goal=str(t.get("goal", "")),
-                    tools=list(t.get("tools", [])),
-                    context=str(t.get("context", "")),
-                ))
+                tasks.append({
+                    "goal": str(t.get("goal", "")),
+                    "tools": list(t.get("tools", [])),
+                    "context": str(t.get("context", "")),
+                    "role": str(t.get("role", "")),
+                    "write_files": list(t.get("write_files", []) or []),
+                    "privacy": str(t.get("privacy", "private") or "private"),
+                    "remote_approved": bool(t.get("remote_approved", False)),
+                })
+            elif isinstance(t, str) and t.strip():
+                tasks.append({"goal": t.strip()})
         if not tasks:
             return {"success": False, "error": "No valid tasks"}
+        if self.model_orchestrator is not None:
+            runs = self.model_orchestrator.run_tasks(
+                tasks,
+                role=str(inputs.get("role", "") or ""),
+                privacy=str(inputs.get("privacy", "private") or "private"),
+                remote_approved=bool(inputs.get("remote_approved", False)),
+                timeout=min(600, max(30, int(inputs.get("timeout", 120) or 120))),
+                conversation_id=str(getattr(self, "_active_conversation_id", "") or ""),
+                run_id=str(inputs.get("run_id", "") or ""),
+            )
+            self._last_subagent_runs = list(runs)
+            lines = []
+            for index, run in enumerate(runs, 1):
+                ok = bool(run.get("success"))
+                status = "OK" if ok else str(run.get("status") or "FAILED").upper()
+                model = run.get("model_name") or "(no model selected)"
+                lines.append(
+                    f"### Sub-agent {index}: {run.get('goal', '')[:160]} [{status}]")
+                if run.get("model_name"):
+                    lines.append(
+                        f"Model: {model} ({run.get('model_kind', 'local')}, "
+                        f"preflight {run.get('preflight', 'n/a')})")
+                response = str(run.get("response") or "").strip()
+                if response:
+                    lines.append(response[:1200])
+                if run.get("error"):
+                    lines.append(f"Error/decision: {str(run.get('error'))[:600]}")
+                if run.get("queue_reason"):
+                    lines.append(f"Queued: {str(run.get('queue_reason'))[:300]}")
+                lines.append("")
+            summary = "\n".join(lines).strip() or "(no sub-agent results)"
+            return {
+                "success": True,
+                "summary": summary,
+                "results": [
+                    {"goal": r.get("goal", ""), "success": bool(r.get("success")),
+                     "status": r.get("status", ""),
+                     "model": r.get("model_name", ""),
+                     "model_kind": r.get("model_kind", ""),
+                     "preflight": r.get("preflight", ""),
+                     "response": str(r.get("response") or "")[:500],
+                     "error": str(r.get("error") or "")[:300],
+                     "evidence": list(r.get("evidence") or [])[:4]}
+                    for r in runs
+                ],
+                "orchestrated": True,
+            }
+        tasks = [
+            SubAgentTask(
+                goal=t["goal"], tools=t["tools"], context=t["context"])
+            for t in tasks
+        ]
         results = self.sub_spawner.run_parallel(tasks, timeout=90)
         summary = self.sub_spawner.format_results(results)
         return {"success": True, "summary": summary,

@@ -29,9 +29,15 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 import requests
 
 from src.core.model_catalog import CatalogError, ModelCatalog
+from src.core.model_storage import resolve_models_dir
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MODELS_DIR = PROJECT_ROOT / "models"
+
+
+def _storage_base(base: Optional[Path | str]) -> Path:
+    """Resolve an explicit base or the managed Model storage location."""
+    return Path(base) if base is not None else resolve_models_dir()
 USER_AGENT = "Talven/2.1 (+local desktop model manager)"
 CHUNK = 1024 * 256
 
@@ -95,7 +101,8 @@ def _safe_segment(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", str(value or "")).strip("-") or "model"
 
 
-def model_directory(model_id: str, base: Path | str = DEFAULT_MODELS_DIR) -> Path:
+def model_directory(model_id: str, base: Optional[Path | str] = None) -> Path:
+    base = _storage_base(base)
     parts = [part for part in str(model_id or "").split("/") if part and part not in {".", ".."}]
     if not parts:
         parts = ["unknown-model"]
@@ -110,10 +117,11 @@ def build_plan(
     model_id: str,
     files: Iterable[Dict[str, Any]],
     *,
-    base: Path | str = DEFAULT_MODELS_DIR,
+    base: Optional[Path | str] = None,
     extra_headroom: float = 1.15,
 ) -> DownloadPlan:
     """Turn catalogue file metadata into a concrete, checked download plan."""
+    base = _storage_base(base)
     destination = model_directory(model_id, base)
     plan = DownloadPlan(model_id=model_id, target_dir=str(destination))
     for item in files:
@@ -327,7 +335,7 @@ def _download_one(
 def download_model(
     model_id: str,
     *,
-    base: Path | str = DEFAULT_MODELS_DIR,
+    base: Optional[Path | str] = None,
     token: str = "",
     progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel: Optional[threading.Event] = None,
@@ -359,6 +367,7 @@ def download_model(
             item for item in (model.get("files") or [])
             if str(item.get("path", "")).lower().endswith(".gguf")
         ]
+    base = _storage_base(base)
     plan = build_plan(model_id, files or [], base=base)
     if not plan.files:
         return {"success": False, "error_code": "no_gguf", "error": plan.note or "No GGUF files.",

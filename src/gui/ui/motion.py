@@ -9,6 +9,7 @@ Design rules:
 """
 from __future__ import annotations
 
+import itertools
 import math
 import weakref
 from typing import Callable, Optional
@@ -52,6 +53,31 @@ def easing(name: str = "standard") -> QEasingCurve:
     return curve
 
 
+_ANIM_KEYS = itertools.count(1)
+_RUNNING_ANIMS: dict[int, QVariantAnimation] = {}
+
+
+def _drop_animation(key: int, widget_ref: "weakref.ref") -> None:
+    """Release a finished animation outside its own signal emission."""
+    anim = _RUNNING_ANIMS.pop(key, None)
+    if anim is None:
+        return
+    owner = widget_ref()
+    if owner is not None:
+        try:
+            if not sip.isdeleted(owner):
+                running = getattr(owner, "_talven_anims", None)
+                if isinstance(running, dict):
+                    running.pop(key, None)
+                if getattr(owner, "_talven_anim", None) is anim:
+                    owner._talven_anim = None
+        except Exception:
+            pass
+    # Dropping the last Python reference outside the animation's own
+    # valueChanged/finished emission avoids re-entrant C++ deletion.
+    anim = None
+
+
 def _run(widget: QWidget, start: float, end: float, ms: int,
          on_value: Callable[[float], None],
          on_done: Optional[Callable[[], None]] = None,
@@ -63,20 +89,38 @@ def _run(widget: QWidget, start: float, end: float, ms: int,
         if on_done:
             on_done()
         return None
-    anim = QVariantAnimation(widget)
+
+    # Parentless + Python-owned keeps lifetime deterministic; the module
+    # registry keeps it alive until the queued cleanup after `finished`.
+    anim = QVariantAnimation()
     anim.setStartValue(float(start))
     anim.setEndValue(float(end))
     anim.setDuration(int(ms))
     anim.setEasingCurve(easing(curve))
     ref = weakref.ref(widget)
+    key = next(_ANIM_KEYS)
+
+    def _deleted(fn) -> bool:
+        target = getattr(fn, "__self__", None)
+        if target is None:
+            return False
+        try:
+            return bool(sip.isdeleted(target))
+        except Exception:
+            return True
 
     def _value_changed(value):
         owner = ref()
-        if owner is None or sip.isdeleted(owner):
-            try:
-                anim.stop()
-            except Exception:
-                pass
+        if owner is None:
+            return
+        try:
+            if sip.isdeleted(owner):
+                return
+        except Exception:
+            return
+        # The owning widget can outlive a bound C++ helper (for example an
+        # opacity effect that was replaced while an older fade still ticked).
+        if _deleted(on_value):
             return
         try:
             on_value(float(value))
@@ -85,20 +129,33 @@ def _run(widget: QWidget, start: float, end: float, ms: int,
 
     def _finished():
         owner = ref()
-        if on_done is None:
-            return
-        if owner is None or sip.isdeleted(owner):
-            return
-        try:
-            on_done()
-        except RuntimeError:
-            pass
+        if owner is not None:
+            try:
+                owner_deleted = sip.isdeleted(owner)
+            except Exception:
+                owner_deleted = True
+        else:
+            owner_deleted = True
+        if not owner_deleted and on_done is not None and not _deleted(on_done):
+            try:
+                on_done()
+            except RuntimeError:
+                pass
+        QTimer.singleShot(0, lambda k=key, r=ref: _drop_animation(k, r))
 
     anim.valueChanged.connect(_value_changed)
-    if on_done:
-        anim.finished.connect(_finished)
-    widget._talven_anim = anim  # keep alive with the widget
-    anim.start(QVariantAnimation.DeletionPolicy.DeleteWhenStopped)
+    anim.finished.connect(_finished)
+    _RUNNING_ANIMS[key] = anim
+    try:
+        running = getattr(widget, "_talven_anims", None)
+        if not isinstance(running, dict):
+            running = {}
+            widget._talven_anims = running
+        running[key] = anim
+        widget._talven_anim = anim  # latest animation (compatibility/inspection)
+    except Exception:
+        pass
+    anim.start()
     return anim
 
 

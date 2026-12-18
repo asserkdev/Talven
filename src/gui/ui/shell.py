@@ -110,6 +110,18 @@ def build_top_bar(window) -> QFrame:
     apply_icon(palette_btn, "command", color="#a7b1c8")
     layout.addWidget(palette_btn)
 
+    window.diagnostics_btn = QToolButton()
+    window.diagnostics_btn.setObjectName("HeaderButton")
+    window.diagnostics_btn.setToolTip(
+        "Developer & Diagnostics (enable Developer Mode in Settings)")
+    window.diagnostics_btn.setAccessibleName("Developer and diagnostics")
+    window.diagnostics_btn.clicked.connect(lambda: window.open_diagnostics())
+    apply_icon(window.diagnostics_btn, "activity", color="#a7b1c8")
+    window.diagnostics_btn.setVisible(
+        bool(getattr(window, "settings", {}).get("developer_mode", False))
+        or bool(getattr(window, "settings", {}).get("debug", False)))
+    layout.addWidget(window.diagnostics_btn)
+
     settings_btn = QToolButton()
     settings_btn.setObjectName("HeaderButton")
     settings_btn.setToolTip("Settings (Ctrl+,)")

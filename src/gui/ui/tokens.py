@@ -814,6 +814,81 @@ QLineEdit#SettingsSearch {{
     padding: 9px 12px;
 }}
 QLineEdit#SettingsSearch:focus {{ border-color: {accent}; }}
+
+/* ── Model chooser ─────────────────────────────────────── */
+QToolButton#ModelButton {{
+    background: {t['accent_soft']};
+    color: {text};
+    border: 1px solid {accent};
+    border-radius: 9px;
+    padding: 6px 12px;
+    font-weight: 650;
+}}
+QToolButton#ModelButton:hover {{
+    background: {accent};
+    color: #ffffff;
+}}
+QToolButton#ModelButton:focus {{ border: 2px solid {t['accent_light']}; }}
+QFrame#ModelCard {{
+    background: {surface};
+    border: 1px solid {border};
+    border-radius: 12px;
+}}
+QFrame#ModelCard:hover {{ border-color: {strong}; }}
+QFrame#ModelCard[current="true"] {{
+    border: 2px solid {accent};
+    background: {surface2};
+}}
+QFrame#ModelCard[globaldefault="true"] {{
+    border: 1px dashed {t['accent_light']};
+}}
+QLabel#KindBadge {{
+    color: {sub};
+    background: {raised};
+    border: 1px solid {border};
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: {fs - 3}px;
+    font-weight: 700;
+}}
+QLabel#KindBadge[kind="remote"] {{
+    color: {t['warning']};
+    background: {t['warning_soft']};
+    border-color: {t['warning']};
+}}
+QLabel#ModelBadge {{
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: {fs - 3}px;
+    font-weight: 700;
+    border: 1px solid {border};
+    background: {raised};
+    color: {sub};
+}}
+QLabel#ModelBadge[state="ready"] {{
+    color: {t['success']}; border-color: {t['success']};
+    background: {t['success_soft']};
+}}
+QLabel#ModelBadge[state="loading"], QLabel#ModelBadge[state="download"],
+QLabel#ModelBadge[state="downloading"] {{
+    color: {t['warning']}; border-color: {t['warning']};
+    background: {t['warning_soft']};
+}}
+QLabel#ModelBadge[state="failed"], QLabel#ModelBadge[state="unavailable"] {{
+    color: {t['danger']}; border-color: {t['danger']};
+    background: {t['danger_soft']};
+}}
+QFrame#ModelCard QLabel#CardTitle {{ font-size: {fs + 1}px; }}
+QFrame#DiagnosticsEntry {{
+    background: {surface};
+    border: 1px solid {border};
+    border-radius: 10px;
+}}
+QLabel#BadgeInfo {{
+    color: {sub}; background: {raised};
+    border: 1px solid {border}; border-radius: 6px;
+    padding: 2px 7px; font-size: {fs - 3}px; font-weight: 700;
+}}
 """
 
 

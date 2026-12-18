@@ -112,6 +112,20 @@ class ComposerCard(QFrame):
         controls = QHBoxLayout()
         controls.setSpacing(6)
 
+        # Prominent Model button: opens the unified model chooser covering
+        # installed local, engine-managed and configured remote/API models.
+        self.model_button = QToolButton()
+        self.model_button.setObjectName("ModelButton")
+        self.model_button.setText("Model")
+        self.model_button.setIcon(icons.semantic_icon("models", color="#ffffff", size=15))
+        self.model_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.model_button.setToolTip("Choose a model for this chat or the global default")
+        self.model_button.setAccessibleName("Choose model")
+        self.model_button.clicked.connect(
+            lambda _checked=False: owner.open_model_chooser())
+        controls.addWidget(self.model_button)
+
         attach = self._menu_button(
             "paperclip", "Attach", "Attach files or a folder as read-only context")
         attach_menu = QMenu(attach)
@@ -171,17 +185,6 @@ class ComposerCard(QFrame):
             "Local model profile. Response budget applies now; context and "
             "threads apply after server restart.")
         controls.addWidget(self._wrap_combo(self.model_profile_selector, 96))
-
-        self.model_role_selector = QComboBox()
-        self.model_role_selector.addItem("Coding", "coding")
-        self.model_role_selector.addItem("Reasoning", "reasoning")
-        role_index = self.model_role_selector.findData(
-            owner.settings.get("chat_model_role", "coding"))
-        self.model_role_selector.setCurrentIndex(max(role_index, 0))
-        self.model_role_selector.setToolTip(
-            "Coding uses Talven's Qwen endpoint. Reasoning uses Phi-4 only "
-            "after its Models card reports READY.")
-        controls.addWidget(self._wrap_combo(self.model_role_selector, 96))
 
         controls.addStretch()
 

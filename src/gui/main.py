@@ -1337,6 +1337,13 @@ class TalvenWindow(QMainWindow):
                 "display_name": "",
                 "reduce_motion": False,
                 "sidebar_collapsed": False,
+                "developer_mode": False,
+                "developer_log_level": "INFO",
+                "model_storage_dir": "",
+                "max_parallel_agents": 3,
+                "orchestrator_allow_remote": False,
+                "orchestrator_unload_idle": True,
+                "orchestrator_ram_reserve_pct": 15,
             },
         )
         # Regenerate a missing settings file (e.g. after "remove all data")
@@ -1376,14 +1383,63 @@ class TalvenWindow(QMainWindow):
                 "max_tree_depth": 4, "max_bg_jobs": 5, "debug": False,
                 "display_name": "", "reduce_motion": False,
                 "sidebar_collapsed": False,
+                "developer_mode": False, "developer_log_level": "INFO",
+                "model_storage_dir": "",
+                "max_parallel_agents": 3,
+                "orchestrator_allow_remote": False,
+                "orchestrator_unload_idle": True,
+                "orchestrator_ram_reserve_pct": 15,
             }
             changed = False
             for key, value in _defaults.items():
                 if key not in self.settings:
                     self.settings[key] = value
                     changed = True
+            # Safe migration of legacy manual model paths and the obsolete
+            # Coding/Reasoning composer role.  Values are preserved in the
+            # linked-model manifest / migration record; no model is deleted.
+            try:
+                from src.core.model_storage import migrate_legacy_model_settings
+                migration = migrate_legacy_model_settings(
+                    self.settings, linked_path=Path(DATA) / "linked_models.json")
+                if migration.get("changed"):
+                    changed = True
+                if "chat_model_role" in self.settings:
+                    legacy_role = self.settings.pop("chat_model_role")
+                    record = self.settings.get("model_storage_migration")
+                    if not isinstance(record, dict):
+                        record = {"version": 1, "migrated": [], "notes": []}
+                    record["legacy_chat_model_role"] = legacy_role
+                    record.setdefault("notes", []).append(
+                        "Removed the obsolete Coding/Reasoning composer selector; "
+                        "use the Model chooser to pick a specific model per chat "
+                        "or as the global default.")
+                    self.settings["model_storage_migration"] = record
+                    changed = True
+            except Exception:
+                pass
             if changed or not SETTINGS_FILE.exists():
                 write_json(SETTINGS_FILE, self.settings)
+        except Exception:
+            pass
+
+        # Structured, secret-safe diagnostics.  Developer Mode is opt-in;
+        # minimal sanitized fatal errors are always recorded.
+        try:
+            from src.core.diagnostics import (
+                configure_diagnostics, install_exception_hooks, log_event,
+            )
+            configure_diagnostics(
+                log_dir=Path(DATA) / "logs",
+                developer_mode=bool(self.settings.get("developer_mode", False))
+                or bool(self.settings.get("debug", False)),
+                level=str(self.settings.get(
+                    "developer_log_level",
+                    "DEBUG" if self.settings.get("debug") else "INFO")),
+            )
+            install_exception_hooks()
+            log_event("application", "app_started",
+                      "Talven desktop window initialized")
         except Exception:
             pass
 
@@ -1556,6 +1612,7 @@ class TalvenWindow(QMainWindow):
             self.provider = provider
             _mode = "chatbot" if self.settings.get("chatbot_mode", False) else "developer"
             self.agent = build_agent(self.provider, self.project_path, _mode, self.settings)
+            self._attach_orchestrator(self.agent)
             self._agents = {}
             try:
                 active_id = (self.active_conversation or {}).get("id", "")
@@ -2166,6 +2223,11 @@ class TalvenWindow(QMainWindow):
         # viewport to transparent so the themed widget behind shows
         # through. This removes the white rectangles from dark themes.
         self._fix_scroll_viewports(central)
+        try:
+            self._update_active_model_indicator()
+            self._update_developer_controls()
+        except Exception:
+            pass
 
     @staticmethod
     def _fix_scroll_viewports(root):
@@ -4575,12 +4637,118 @@ class TalvenWindow(QMainWindow):
         ("Recovery Manager", "Checkpoints, session resume, crash handling, rollback."),
     )
 
+    # --------------------------------------------------------
+    # Model team / orchestrator (Section 20.5)
+    # --------------------------------------------------------
+
+    def _orchestrator_state_path(self):
+        override = os.environ.get("TALVEN_ORCHESTRATOR_STATE", "").strip()
+        if override:
+            return Path(override)
+        return DATA / "orchestrator_state.json"
+
+    def _ensure_orchestrator(self):
+        """Return the window's single ModelOrchestrator, creating it lazily."""
+        orchestrator = getattr(self, "model_orchestrator", None)
+        if orchestrator is None:
+            from src.core.model_orchestrator import ModelOrchestrator
+
+            orchestrator = ModelOrchestrator(
+                settings=self.settings,
+                state_path=self._orchestrator_state_path(),
+                provider_factory=self._orchestrator_provider,
+                unload_fn=self._orchestrator_unload,
+                on_update=self._on_orchestrator_event,
+            )
+            self.model_orchestrator = orchestrator
+            try:
+                orchestrator.recover()
+            except Exception:
+                pass
+        else:
+            orchestrator.settings = self.settings
+        return orchestrator
+
+    def _orchestrator_provider(self, choice):
+        """Construct the provider for one orchestrator-selected model choice."""
+        selection = {
+            "kind": choice.get("kind")
+            or ("remote" if not choice.get("is_local", True) else "local"),
+            "provider": choice.get("provider", ""),
+            "model_id": choice.get("id", ""),
+            "model_ref": choice.get("model_ref") or choice.get("id", ""),
+            "name": choice.get("name", ""),
+            "endpoint": choice.get("endpoint", ""),
+            "state_at_selection": choice.get("state", "ready"),
+        }
+        return self._provider_for_selection(selection)
+
+    def _orchestrator_unload(self, model_id):
+        """Stop an idle local sub-agent model; never called for the coordinator."""
+        model_id = str(model_id or "").strip()
+        if not model_id:
+            return False
+        try:
+            from src.core.talven_engine import TalvenEngineClient
+
+            result = TalvenEngineClient().stop_model(model_id)
+        except Exception:
+            return False
+        return bool(isinstance(result, dict) and (result.get("ok") or result.get("success")))
+
+    def _on_orchestrator_event(self, event):
+        try:
+            QTimer.singleShot(0, self._refresh_team_panel)
+        except Exception:
+            pass
+
+    def _refresh_team_panel(self):
+        panel = getattr(self, "agent_team_panel", None)
+        if panel is None:
+            return
+        try:
+            panel.refresh()
+        except RuntimeError:
+            pass
+        except Exception:
+            pass
+
+    def _attach_orchestrator(self, agent):
+        if agent is None:
+            return agent
+        try:
+            agent.model_orchestrator = self._ensure_orchestrator()
+        except Exception:
+            pass
+        return agent
+
+    def cancel_subagent_assignment(self, assignment_id):
+        try:
+            result = self._ensure_orchestrator().cancel(str(assignment_id))
+        except Exception as exc:
+            result = {"status": "error", "error": str(exc)}
+        self._refresh_team_panel()
+        return result
+
+    def recover_subagent_assignments(self):
+        try:
+            recovered = self._ensure_orchestrator().recover()
+        except Exception:
+            recovered = []
+        if recovered:
+            self.log_activity(
+                f"Recovered {len(recovered)} interrupted sub-agent assignment(s) "
+                "to the queue.")
+        self._refresh_team_panel()
+        return recovered
+
     def build_agents(self):
         return self._ui_pages.build_agents(self)
 
     def refresh_agents(self):
         if not hasattr(self, "agents_layout"):
             return
+        self._refresh_team_panel()
         while self.agents_layout.count():
             item = self.agents_layout.takeAt(0)
             w = item.widget()
@@ -5793,11 +5961,8 @@ class TalvenWindow(QMainWindow):
     def _refresh_chat_context(self):
         """Update the chat header: current model, project, mode, memory."""
         try:
+            self._update_active_model_indicator()
             info = self._model_info()
-            if hasattr(self, "chat_model_label"):
-                name = info.get("name", "—")
-                short = name.split("/")[-1].split(":")[0][:26] if name != "—" else "…"
-                self.chat_model_label.setText(f"model: {short} ({info.get('status', '—')})")
             if hasattr(self, "chat_context"):
                 mode = getattr(self.agent, "work_mode", "?") if self.agent else "starting…"
                 tools = ""
@@ -6187,6 +6352,7 @@ class TalvenWindow(QMainWindow):
                     self.project_path,
                     _mode, self.settings,
                 )
+                self._attach_orchestrator(self.agent)
 
                 self.log_activity(
                     "Talven agent initialized"
@@ -6252,16 +6418,36 @@ class TalvenWindow(QMainWindow):
         try:
             agent = self._agents.get(conv_id)
             if agent is None:
-                if self.provider is None:
+                from src.core.model_selection import conversation_selection
+                conversation = self._find_conversation(conv_id)
+                selection = conversation_selection(conversation, self.settings)
+                provider = self.provider
+                if isinstance(selection, dict):
+                    try:
+                        provider = self._provider_for_selection(selection)
+                    except Exception as exc:
+                        self._agent_error = str(exc)
+                        try:
+                            from src.core.diagnostics import log_event
+                            log_event(
+                                "model_runtime", "model_provider_unavailable",
+                                str(exc), severity="ERROR",
+                                conversation_id=conv_id,
+                                model_id=str(selection.get("model_id") or ""))
+                        except Exception:
+                            pass
+                        return None
+                if provider is None:
                     return None
                 _mode = "chatbot" if self.settings.get("chatbot_mode", False) else "developer"
-                agent = build_agent(self.provider, self.project_path, _mode, self.settings)
+                agent = build_agent(provider, self.project_path, _mode, self.settings)
+                self._attach_orchestrator(agent)
                 if agent is None:
                     return None
                 messages = []
-                for conversation in self.conversations:
-                    if conversation.get("id") == conv_id:
-                        messages = conversation.get("messages", [])
+                for conversation_row in self.conversations:
+                    if conversation_row.get("id") == conv_id:
+                        messages = conversation_row.get("messages", [])
                         break
                 try:
                     agent.set_conversation(conv_id, messages)
@@ -6272,37 +6458,362 @@ class TalvenWindow(QMainWindow):
                     except Exception:
                         pass
                 self._agents[conv_id] = agent
+                self._agent_error = ""
             return agent
         except Exception:
             return None
 
-    def _reasoning_agent(self, conv_id):
-        """Build a per-chat Phi-4 agent only when Talven's managed role is ready."""
-        key = f"{conv_id}:reasoning"
-        if key in self._agents:
-            return self._agents[key]
+    # --------------------------------------------------------
+    # Unified model selection (Section 20.1)
+    # --------------------------------------------------------
+
+    def _find_conversation(self, conv_id):
+        for conversation in self.conversations:
+            if conversation.get("id") == conv_id:
+                return conversation
+        return None
+
+    def model_choices_snapshot(self):
+        from src.core.model_selection import gather_model_choices
+        return gather_model_choices(self.settings,
+                                    conversation=self.active_conversation)
+
+    def open_model_chooser(self, initial_mode: str = "chat"):
+        """Open the searchable unified model chooser (non-blocking drawer)."""
+        from .ui.model_dialog import ModelChooserDialog
+        dialog = ModelChooserDialog(self, initial_mode=initial_mode)
+        self._model_dialog = dialog
+        dialog.show()
         try:
-            from src.core.talven_engine import TalvenEngineClient
-            state = TalvenEngineClient().refresh_model_health().get("state", {})
-            record = next((item for item in state.get("models", []) if item.get("id") == "reasoning"), None)
-            if not record or record.get("state") != "ready":
-                self.show_toast("Reasoning model is not ready. Start Phi-4 from Models first.", kind="error")
-                return None
-            endpoint = str(record.get("endpoint") or "").removeprefix("http://").split(":")
-            if len(endpoint) != 2:
-                raise RuntimeError("Reasoning endpoint is invalid")
-            settings = dict(self.settings)
-            settings.update({"model_repo": record.get("model_ref") or record.get("label"),
-                             "server_host": endpoint[0], "server_port": int(endpoint[1])})
-            provider = build_provider(settings)
-            agent = build_agent(provider, self.project_path, "developer", settings)
-            messages = next((item.get("messages", []) for item in self.conversations if item.get("id") == conv_id), [])
-            agent.set_conversation(conv_id, messages)
-            self._agents[key] = agent
-            return agent
-        except Exception as exc:
-            self.show_toast(f"Could not prepare the reasoning model: {exc}", kind="error")
+            dialog.raise_()
+            dialog.activateWindow()
+        except Exception:
+            pass
+        try:
+            from src.core.diagnostics import log_event
+            log_event("gui", "model_chooser_opened", "Model chooser opened")
+        except Exception:
+            pass
+        return dialog
+
+    def _is_conversation_running(self, conv_id: str) -> bool:
+        try:
+            return self.workers.get(conv_id) is not None
+        except Exception:
+            return False
+
+    def _ask_switch_during_run(self, choice):
+        """Offer a safe queue / wait / cancel choice; never interrupt a run."""
+        from PyQt6.QtWidgets import QMessageBox
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Run in progress")
+        box.setText(
+            "This chat is still generating a reply. Switching models now would "
+            "interrupt it, so Talven will not do that silently.")
+        box.setInformativeText(
+            f"Choose how to apply \u201c{choice.get('name') or choice.get('model_id') or 'the selected model'}\u201d:\n"
+            "\u2022 Queue for next run \u2014 keep generating, switch when it finishes.\n"
+            "\u2022 Wait until idle \u2014 keep the current model for now.\n"
+            "\u2022 Cancel \u2014 close this prompt without changing anything.")
+        queue_btn = box.addButton("Queue for next run", QMessageBox.ButtonRole.AcceptRole)
+        wait_btn = box.addButton("Wait until idle", QMessageBox.ButtonRole.RejectRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(queue_btn)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is queue_btn:
+            return "queue"
+        if clicked is wait_btn:
+            return "wait"
+        return "cancel"
+
+    def choose_model_for_chat(self, choice, dialog=None) -> str:
+        """Persist a per-conversation model without touching the global default."""
+        from src.core.model_selection import set_conversation_model
+        from src.core.diagnostics import log_event
+        if not isinstance(choice, dict):
+            return "error"
+        if not isinstance(self.active_conversation, dict):
+            self.new_chat()
+        conversation = self.active_conversation
+        conv_id = str(conversation.get("id") or "")
+        name = str(choice.get("name") or choice.get("model_id") or "Model")
+        state = str(choice.get("state") or "").lower()
+        if self._is_conversation_running(conv_id):
+            action = self._ask_switch_during_run(choice)
+            if action == "queue":
+                set_conversation_model(conversation, choice, pending=True)
+                write_json(CONVERSATIONS_FILE, self.conversations)
+                self.show_toast(
+                    f"Model switch queued for the next run in this chat: {name}")
+                if log_event:
+                    log_event("gui", "model_switch_queued",
+                              f"Queued {name} for chat {conv_id}",
+                              conversation_id=conv_id,
+                              model_id=str(choice.get("model_id") or ""))
+                return "queued"
+            if action == "wait":
+                self.show_toast(
+                    "Run is still active \u2014 model selection unchanged. "
+                    "Try again when it finishes.")
+                return "wait"
+            return "cancel"
+
+        set_conversation_model(conversation, choice)
+        conversation.pop("pending_model_selection", None)
+        write_json(CONVERSATIONS_FILE, self.conversations)
+        self._agents.pop(conv_id, None)
+        if self.active_conversation is conversation:
+            self._agent_error = ""
+            try:
+                self.agent = self._conversation_agent(conv_id)
+            except Exception:
+                self.agent = None
+        self._update_active_model_indicator()
+        self.log_activity(
+            f"Model for this chat: {name} "
+            f"({choice.get('state_label') or state or 'selected'})")
+        if log_event:
+            log_event("gui", "model_selected_for_chat",
+                      f"Chat model set to {name}", conversation_id=conv_id,
+                      model_id=str(choice.get("model_id") or ""), state=state)
+        suffix = "" if state == "ready" else " \u2014 start or load it before sending."
+        self.show_toast(f"This chat will use {name}.{suffix}", kind="success")
+        return "applied"
+
+    def choose_default_model(self, choice, dialog=None) -> str:
+        """Persist the global default model independently of per-chat choices."""
+        from src.core.model_selection import set_default_model
+        from src.core.diagnostics import log_event
+        if not isinstance(choice, dict):
+            return "error"
+        name = str(choice.get("name") or choice.get("model_id") or "Model")
+        set_default_model(self.settings, choice)
+        write_json(SETTINGS_FILE, self.settings)
+        # Chats with their own selection keep it; chats using the default follow.
+        for conversation in self.conversations:
+            if not isinstance(conversation.get("model_selection"), dict):
+                self._agents.pop(str(conversation.get("id") or ""), None)
+        active = self.active_conversation if isinstance(self.active_conversation, dict) else None
+        if active is not None and not isinstance(active.get("model_selection"), dict):
+            cid = str(active.get("id") or "")
+            self._agent_error = ""
+            try:
+                self.agent = self._conversation_agent(cid)
+            except Exception:
+                self.agent = None
+        self._update_active_model_indicator()
+        self.log_activity(f"Global default model set to {name}")
+        if log_event:
+            log_event("gui", "default_model_changed",
+                      f"Global default model set to {name}",
+                      model_id=str(choice.get("model_id") or ""),
+                      state=str(choice.get("state") or ""))
+        self.show_toast(f"Default model set to {name} for new chats.", kind="success")
+        return "applied"
+
+    def _apply_queued_model_switch(self, conv_id: str):
+        """Apply a model change that was queued while this chat was running."""
+        from src.core.model_selection import apply_pending_model_switch
+        conversation = self._find_conversation(conv_id)
+        if not isinstance(conversation, dict) or not isinstance(
+                conversation.get("pending_model_selection"), dict):
             return None
+        record = apply_pending_model_switch(conversation)
+        if not isinstance(record, dict):
+            return None
+        write_json(CONVERSATIONS_FILE, self.conversations)
+        self._agents.pop(conv_id, None)
+        if (self.active_conversation or {}).get("id") == conv_id:
+            self._agent_error = ""
+            try:
+                self.agent = self._conversation_agent(conv_id)
+            except Exception:
+                self.agent = None
+            self._update_active_model_indicator()
+        name = str(record.get("name") or record.get("model_id") or "Model")
+        self.show_toast(
+            f"Queued model switch applied: {name} is now this chat's model.",
+            kind="success")
+        self.log_activity(f"Queued model switch applied to this chat: {name}")
+        try:
+            from src.core.diagnostics import log_event
+            log_event("gui", "model_switch_applied",
+                      f"Queued model {name} applied", conversation_id=conv_id,
+                      model_id=str(record.get("model_id") or ""))
+        except Exception:
+            pass
+        return record
+
+    def _update_active_model_indicator(self) -> None:
+        """Keep the header/composer model indicator coherent with selection."""
+        try:
+            from src.core.model_selection import conversation_selection
+            active = self.active_conversation if isinstance(self.active_conversation, dict) else None
+            selection = conversation_selection(active, self.settings)
+            if isinstance(selection, dict):
+                name = str(selection.get("name") or selection.get("model_id") or "Model")
+                kind = "remote" if selection.get("kind") == "remote" else "local"
+                per_chat = bool(active and isinstance(active.get("model_selection"), dict))
+                scope = "this chat" if per_chat else "global default"
+                text = f"Model: {name[:32]}"
+                tip = (f"Active model: {name} ({kind}, {scope}) \u2014 "
+                       "click Model to switch")
+            else:
+                repo = (str(self.settings.get("model_repo") or "")
+                        .split("/")[-1].split(":")[0] or "Auto")
+                text = f"Model: {repo[:32]}"
+                tip = ("Active model: configured local server \u2014 click Model "
+                       "to choose a model for this chat or the default")
+            if hasattr(self, "chat_model_label"):
+                self.chat_model_label.setText(text)
+                self.chat_model_label.setToolTip(tip)
+            if hasattr(self, "model_button"):
+                self.model_button.setToolTip(tip)
+        except Exception:
+            pass
+
+    def _selection_local_choice(self, selection):
+        from src.core.model_selection import find_choice, gather_model_choices
+        choices = gather_model_choices(self.settings)
+        return find_choice(choices, selection), choices
+
+    def _provider_for_selection(self, selection):
+        """Build the provider implied by one persisted model choice."""
+        kind = str(selection.get("kind") or "local")
+        model_name = str(selection.get("model_ref") or selection.get("model_id") or "")
+        disp = str(selection.get("name") or model_name or "Selected model")
+        if kind == "remote":
+            provider_name = str(selection.get("provider") or "").strip()
+            configured = str(self.settings.get("cloud_provider") or "None").strip()
+            api_key = str(self.settings.get("cloud_api_key") or "").strip()
+            if configured.lower() != provider_name.lower():
+                api_key = ""
+            if not provider_name or not api_key:
+                raise RuntimeError(
+                    f"{disp} is a remote model, but no matching API key is "
+                    "configured in Settings \u2192 Cloud fallback.")
+            from src.llm.cloud_provider import CloudLLMProvider
+            provider = CloudLLMProvider(
+                provider=provider_name.lower(), api_key=api_key,
+                model=model_name)
+            return provider
+        endpoint = str(selection.get("endpoint") or "").strip()
+        state = str(selection.get("state_at_selection") or "").strip().lower()
+        if not endpoint or state != "ready":
+            fresh, _choices = self._selection_local_choice(selection)
+            if fresh is None:
+                raise RuntimeError(
+                    f"The selected local model {disp} is no longer configured. "
+                    "Open Model to choose another.")
+            if str(fresh.get("state")) != "ready" or not fresh.get("endpoint"):
+                reason = str(fresh.get("reason") or "").strip()
+                raise RuntimeError(
+                    f"{disp} is not ready to generate "
+                    f"({fresh.get('state_label') or fresh.get('state')}). "
+                    + (reason + " " if reason else "")
+                    + "Open Model to choose a ready model or start it from Models.")
+            endpoint = str(fresh.get("endpoint") or "")
+            if fresh.get("model_ref"):
+                model_name = str(fresh.get("model_ref"))
+        from urllib.parse import urlparse
+        parsed = urlparse(endpoint if "://" in endpoint else "http://" + endpoint)
+        host = parsed.hostname or str(self.settings.get("server_host", "127.0.0.1"))
+        try:
+            port = parsed.port or int(self.settings.get("server_port", 8081) or 8081)
+        except (TypeError, ValueError):
+            port = 8081
+        provider_settings = dict(self.settings)
+        provider_settings.update({
+            "server_host": host, "server_port": port,
+            "model_repo": model_name or self.settings.get("model_repo", MODEL_REPO),
+        })
+        provider = build_provider(provider_settings)
+        if provider is None:
+            raise RuntimeError(f"Could not construct a provider for {disp}.")
+        return provider
+
+    # --------------------------------------------------------
+    # Developer Mode diagnostics (Section 20.3)
+    # --------------------------------------------------------
+
+    def _configure_diagnostics_from_settings(self, settings=None) -> None:
+        settings = settings if isinstance(settings, dict) else self.settings
+        try:
+            from src.core.diagnostics import configure_diagnostics, log_event
+            configure_diagnostics(
+                log_dir=Path(DATA) / "logs",
+                developer_mode=bool(settings.get("developer_mode", False))
+                or bool(settings.get("debug", False)),
+                level=str(settings.get("developer_log_level",
+                                       "DEBUG" if settings.get("debug") else "INFO")))
+            log_event("application", "settings_applied",
+                      "Settings applied to runtime",
+                      developer_mode=bool(settings.get("developer_mode", False)))
+        except Exception:
+            pass
+
+    def _update_developer_controls(self) -> None:
+        try:
+            enabled = bool(self.settings.get("developer_mode", False)) or bool(
+                self.settings.get("debug", False))
+            if hasattr(self, "diagnostics_btn"):
+                self.diagnostics_btn.setVisible(enabled)
+                self.diagnostics_btn.setToolTip(
+                    "Open Developer & Diagnostics (Developer Mode is on)"
+                    if enabled else "Enable Developer Mode in Settings to show diagnostics")
+        except Exception:
+            pass
+
+    def _diagnostics_allowed(self) -> bool:
+        return bool(self.settings.get("developer_mode", False)) or bool(
+            self.settings.get("debug", False))
+
+    def open_diagnostics(self, store=None):
+        """Open the opt-in Developer & Diagnostics drawer (Developer Mode only)."""
+        if not self._diagnostics_allowed():
+            try:
+                self.show_toast(
+                    "Enable Developer Mode in Settings \u2192 Developer & "
+                    "Diagnostics to view structured diagnostics.")
+            except Exception:
+                pass
+            return None
+        from .ui.diagnostics_dialog import open_diagnostics_dialog
+        dialog = open_diagnostics_dialog(self, store=store, settings=self.settings)
+        try:
+            from src.core.diagnostics import log_event
+            log_event("gui", "diagnostics_opened", "Developer & Diagnostics opened")
+        except Exception:
+            pass
+        return dialog
+
+    def preview_diagnostics_bundle(self) -> str:
+        from src.core.diagnostics import get_store
+        try:
+            from src.gui.main import APP_VERSION as _version
+        except Exception:
+            _version = ""
+        return get_store().preview_bundle(settings=self.settings,
+                                          app_version=_version)
+
+    def collect_diagnostics_bundle(self, destination=None):
+        from src.core.diagnostics import get_store
+        store = get_store()
+        if destination is None:
+            dialog = self.open_diagnostics()
+            try:
+                dialog._collect_interactive()
+            except Exception:
+                pass
+            return None
+        try:
+            from src.gui.main import APP_VERSION as _version
+        except Exception:
+            _version = ""
+        return store.export_bundle(destination, settings=self.settings,
+                                   app_version=_version)
 
     def new_chat(self):
         conversation = {
@@ -6334,6 +6845,7 @@ class TalvenWindow(QMainWindow):
         except Exception:
             pass
         self.refresh_all()
+        self._update_active_model_indicator()
         self.navigate(1)
 
         self.input.setFocus()
@@ -6354,6 +6866,7 @@ class TalvenWindow(QMainWindow):
 
         self.render_conversation()
         self._update_stop_visibility()
+        self._update_active_model_indicator()
         # A run in this chat may have paused on a question while the user was
         # elsewhere.  Offer it again now that the chat is visible.
         QTimer.singleShot(0, lambda cid=cid: self._offer_pending_question(cid))
@@ -6667,11 +7180,11 @@ class TalvenWindow(QMainWindow):
             return
 
         self.agent = self._conversation_agent(conv_id)
-        if getattr(self, "model_role_selector", None) and self.model_role_selector.currentData() == "reasoning":
-            self.agent = self._reasoning_agent(conv_id)
         if not self.agent:
+            detail = getattr(self, "_agent_error", "")
             self.show_toast(
-                "Talven is still connecting to the local model."
+                detail or "Talven is still connecting to the local model.",
+                kind="error" if detail else "warning",
             )
             return
         self.agent.work_mode = self.work_mode_selector.currentText()
@@ -6705,7 +7218,6 @@ class TalvenWindow(QMainWindow):
         self.settings["work_mode"] = self.agent.work_mode
         self.settings["coding_workflow"] = self.agent.coding_workflow
         self.settings["model_profile"] = profile_id
-        self.settings["chat_model_role"] = self.model_role_selector.currentData() if hasattr(self, "model_role_selector") else "coding"
         write_json(SETTINGS_FILE, self.settings)
 
         # TASK 5: Detect passphrase SILENTLY — no toast, no log entry visible to user.
@@ -6800,6 +7312,19 @@ class TalvenWindow(QMainWindow):
         )
         self.workers[conv_id] = worker
         self.current_worker = worker
+        try:
+            from src.core.diagnostics import log_event
+            from src.core.model_selection import conversation_selection
+            selection = conversation_selection(self.active_conversation, self.settings) or {}
+            log_event(
+                "agent", "run_started",
+                f"Run started in conversation {conv_id}",
+                conversation_id=conv_id,
+                run_id=f"run:{conv_id}:{int(time.time() * 1000)}",
+                model_id=str(selection.get("model_id") or ""),
+                work_mode=str(self.agent.work_mode if self.agent else ""))
+        except Exception:
+            pass
         try:
             if self.tray is not None:
                 self.tray.set_running(True)
@@ -6947,8 +7472,22 @@ class TalvenWindow(QMainWindow):
         except Exception:
             pass
         try:
+            try:
+                from src.core.diagnostics import log_event
+                from src.core.model_selection import conversation_selection
+                conversation = self._find_conversation(conv_id) or {}
+                selection = conversation_selection(conversation, self.settings) or {}
+                log_event(
+                    "agent", "run_finished",
+                    f"Run finished in conversation {conv_id}",
+                    conversation_id=conv_id,
+                    model_id=str(selection.get("model_id") or ""),
+                    success=bool(result.get("success")) if isinstance(result, dict) else None)
+            except Exception:
+                pass
             self._handle_ai_finished(result, conv_id, run_agent)
             self._maybe_ask_user(result, conv_id)
+            self._apply_queued_model_switch(conv_id)
         except Exception:
             try:
                 self.log_activity(
@@ -7992,7 +8531,21 @@ class TalvenWindow(QMainWindow):
 
     def on_settings_changed(self, settings):
         self.settings = settings
+        try:
+            if getattr(self, "model_orchestrator", None) is not None:
+                self.model_orchestrator.settings = settings
+        except Exception:
+            pass
         self.apply_theme()
+        try:
+            self._configure_diagnostics_from_settings(settings)
+            self._update_developer_controls()
+        except Exception:
+            pass
+        try:
+            self._update_active_model_indicator()
+        except Exception:
+            pass
         try:
             if hasattr(self, "auto_read_button"):
                 self.auto_read_button.setChecked(bool(settings.get("auto_read", False)))
