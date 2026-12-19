@@ -80,6 +80,11 @@ DEFAULT_CAPABILITIES = (
     Capability("delete_file", "Delete a project file", "confirm", "project"),
     Capability("image_generate", "Generate an image through a configured provider", "confirm", "media", ("image_provider",)),
     Capability("desktop_operator", "Operate a visible installed desktop app when explicitly enabled", "confirm", "desktop", ("desktop_operator_enabled",)),
+    Capability("device", "Inspect a read-only device and software inventory", "automatic", "inspection"),
+    Capability("browser", "Drive a Talven-controlled browser with page evidence and citations", "confirm", "research"),
+    Capability("powershell", "Run managed PowerShell commands, sessions, and background jobs", "confirm", "execution"),
+    Capability("network", "Inspect network state and apply confirmed, reversible network changes", "confirm", "network"),
+    Capability("software", "Plan and install software with verification and rollback guidance", "confirm", "software"),
 )
 
 

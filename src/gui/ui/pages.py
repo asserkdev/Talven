@@ -1038,6 +1038,87 @@ def build_workspace(window) -> QWidget:
     audit_layout.addWidget(window.audit_timeline, 1)
     window.workspace_tabs.addTab(audit_tab, "Audit timeline")
 
+    # N3: visible browser activity (URL/action/status + Stop).
+    browser_tab = QWidget(); browser_layout = QVBoxLayout(browser_tab)
+    browser_intro = QLabel(
+        "Talven-controlled browser activity. A separate Talven profile is used "
+        "by default; Talven never reads cookies, passwords or tokens. Page "
+        "text is untrusted data and is never treated as instructions.")
+    browser_intro.setObjectName("Muted")
+    browser_intro.setWordWrap(True)
+    browser_layout.addWidget(browser_intro)
+    browser_status_row = QHBoxLayout()
+    window.browser_activity_status = QLabel("Browser is not running.")
+    window.browser_activity_status.setObjectName("Muted")
+    window.browser_activity_status.setWordWrap(True)
+    refresh_browser = QPushButton("Refresh")
+    refresh_browser.clicked.connect(window.refresh_browser_activity)
+    window.browser_stop_button = QPushButton("Stop")
+    window.browser_stop_button.setToolTip(
+        "Stop the current browser action and close Talven's own browser")
+    window.browser_stop_button.clicked.connect(window.stop_browser_activity)
+    browser_status_row.addWidget(window.browser_activity_status, 1)
+    browser_status_row.addWidget(refresh_browser)
+    browser_status_row.addWidget(window.browser_stop_button)
+    browser_layout.addLayout(browser_status_row)
+    window.browser_activity_list = QListWidget()
+    window.browser_activity_list.setObjectName("ActivityList")
+    window.browser_activity_list.setToolTip(
+        "Browser actions with URL, status and timestamp (newest first)")
+    browser_layout.addWidget(window.browser_activity_list, 1)
+    window.workspace_tabs.addTab(browser_tab, "Browser")
+
+    # N3: PowerShell command timeline with Stop, Copy and Open output.
+    shell_tab = QWidget(); shell_layout = QVBoxLayout(shell_tab)
+    shell_intro = QLabel(
+        "Managed PowerShell runs in the selected workspace with streamed, "
+        "redacted output, a retained-output cap and a full log. Destructive, "
+        "security, network and system-install commands require confirmation; "
+        "administrator actions are never elevated silently.")
+    shell_intro.setObjectName("Muted")
+    shell_intro.setWordWrap(True)
+    shell_layout.addWidget(shell_intro)
+    ps_input_row = QHBoxLayout()
+    window.ps_command_input = QLineEdit()
+    window.ps_command_input.setPlaceholderText(
+        "Enter a PowerShell command (for example: git status)")
+    window.ps_command_input.returnPressed.connect(window.run_managed_powershell)
+    window.ps_run_button = QPushButton("Run")
+    window.ps_run_button.setObjectName("PrimaryButton")
+    window.ps_run_button.clicked.connect(window.run_managed_powershell)
+    window.ps_background_button = QPushButton("Run in background")
+    window.ps_background_button.clicked.connect(window.run_managed_powershell_background)
+    ps_input_row.addWidget(window.ps_command_input, 1)
+    ps_input_row.addWidget(window.ps_run_button)
+    ps_input_row.addWidget(window.ps_background_button)
+    shell_layout.addLayout(ps_input_row)
+    window.ps_command_timeline = QListWidget()
+    window.ps_command_timeline.setObjectName("ActivityList")
+    window.ps_command_timeline.currentItemChanged.connect(
+        window.show_selected_powershell_output)
+    shell_layout.addWidget(window.ps_command_timeline, 1)
+    window.ps_command_output = QTextEdit()
+    window.ps_command_output.setReadOnly(True)
+    window.ps_command_output.setObjectName("TerminalOutput")
+    window.ps_command_output.setPlaceholderText(
+        "Select a command in the timeline to view its output.")
+    shell_layout.addWidget(window.ps_command_output, 1)
+    ps_actions = QHBoxLayout()
+    window.ps_stop_button = QPushButton("Stop")
+    window.ps_stop_button.setToolTip("Stop the selected Talven-owned command")
+    window.ps_stop_button.clicked.connect(window.stop_selected_powershell_job)
+    window.ps_copy_button = QPushButton("Copy output")
+    window.ps_copy_button.clicked.connect(window.copy_selected_powershell_output)
+    window.ps_open_button = QPushButton("Open output")
+    window.ps_open_button.setToolTip("Open the complete log for the selected command")
+    window.ps_open_button.clicked.connect(window.open_selected_powershell_log)
+    ps_actions.addWidget(window.ps_stop_button)
+    ps_actions.addWidget(window.ps_copy_button)
+    ps_actions.addWidget(window.ps_open_button)
+    ps_actions.addStretch()
+    shell_layout.addLayout(ps_actions)
+    window.workspace_tabs.addTab(shell_tab, "PowerShell")
+
     window.workspace_tabs.setCurrentIndex(0)
     body.addWidget(window.workspace_tabs, 1)
     outer.addLayout(body, 1)

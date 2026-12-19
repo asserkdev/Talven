@@ -344,7 +344,7 @@ def build_provider(settings=None):
     return None
 
 
-def build_agent(provider, project_path: Path, mode: str = "developer", settings=None):
+def build_agent(provider, project_path: Path, mode: str = "developer", settings=None, services=None):
     from src.core.agent import Agent, apply_settings_overrides
 
     # Settings → runtime tunables (budget, caps, backups, sound).
@@ -373,6 +373,7 @@ def build_agent(provider, project_path: Path, mode: str = "developer", settings=
         "max_autonomous_phases": int((settings or {}).get("max_autonomous_phases", 360) or 360),
         "memory_enabled": bool((settings or {}).get("memory_enabled", True)),
         "recall_limit": int((settings or {}).get("recall_limit", 10) or 10),
+        "services": services if services is not None else {},
     }
 
     return construct(Agent, values)
@@ -420,6 +421,23 @@ class ServerWorker(QThread):
 
         except Exception as exc:
             self.ready.emit(False, str(exc))
+
+
+class DeviceScanWorker(QThread):
+    """Background read-only device inventory scan (never blocks the UI)."""
+
+    scan_finished = pyqtSignal(object)
+
+    def __init__(self, inventory):
+        super().__init__()
+        self._inventory = inventory
+
+    def run(self):
+        try:
+            data = self._inventory.collect()
+            self.scan_finished.emit({"ok": True, "data": data})
+        except Exception as exc:
+            self.scan_finished.emit({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
 
 
 class AIWorker(QThread):
@@ -1310,6 +1328,11 @@ class TalvenWindow(QMainWindow):
     # Emitted whenever a conversation's transcript changes (any chat,
     # foreground or background) so pop-out windows stay live.
     conversation_updated = pyqtSignal(str)
+    # N3 service events (thread-safe: services may run in worker threads).
+    browser_activity_signal = pyqtSignal(dict)
+    command_event_signal = pyqtSignal(dict)
+    command_output_signal = pyqtSignal(str, str, str)
+    command_result_signal = pyqtSignal(object)
 
     def __init__(self):
         super().__init__()
@@ -1344,6 +1367,10 @@ class TalvenWindow(QMainWindow):
                 "orchestrator_allow_remote": False,
                 "orchestrator_unload_idle": True,
                 "orchestrator_ram_reserve_pct": 15,
+                "allow_outside_workspace": False,
+                "command_timeout_seconds": 120,
+                "command_output_cap": 65536,
+                "command_redact_env": True,
             },
         )
         # Regenerate a missing settings file (e.g. after "remove all data")
@@ -1389,6 +1416,10 @@ class TalvenWindow(QMainWindow):
                 "orchestrator_allow_remote": False,
                 "orchestrator_unload_idle": True,
                 "orchestrator_ram_reserve_pct": 15,
+                "allow_outside_workspace": False,
+                "command_timeout_seconds": 120,
+                "command_output_cap": 65536,
+                "command_redact_env": True,
             }
             changed = False
             for key, value in _defaults.items():
@@ -1495,6 +1526,10 @@ class TalvenWindow(QMainWindow):
                 str(ROOT)
             )
         )
+
+        # N3 shared services (device inventory, browser, PowerShell, network,
+        # software installer) are used by both the GUI panels and every agent.
+        self._init_n3_services()
 
         self.setWindowTitle("Talven")
         self.setMinimumSize(1180, 760)
@@ -1611,7 +1646,8 @@ class TalvenWindow(QMainWindow):
                 return False
             self.provider = provider
             _mode = "chatbot" if self.settings.get("chatbot_mode", False) else "developer"
-            self.agent = build_agent(self.provider, self.project_path, _mode, self.settings)
+            self.agent = build_agent(self.provider, self.project_path, _mode, self.settings,
+                                     services=getattr(self, "_n3_services", None))
             self._attach_orchestrator(self.agent)
             self._agents = {}
             try:
@@ -1939,6 +1975,16 @@ class TalvenWindow(QMainWindow):
             pass
 
         report["engine"] = self._shutdown_owned_models()
+        # N3: stop only Talven-owned browser and PowerShell child processes.
+        try:
+            browser = getattr(self, "browser_service", None)
+            if browser is not None:
+                browser.stop()
+            psh = getattr(self, "powershell_service", None)
+            if psh is not None:
+                psh.service_shutdown()
+        except Exception as exc:
+            report["n3_shutdown_error"] = str(exc)
         keep = {"model"} if bool(self.settings.get("keep_engine_running", False)) else set()
         if self.lifecycle is not None:
             try:
@@ -5643,6 +5689,577 @@ class TalvenWindow(QMainWindow):
             layout.addWidget(lbl)
         self.health_layout.addWidget(box)
 
+    # --------------------------------------------------------
+    # N3 capabilities: shared services, browser panel, PowerShell
+    # timeline, device inventory (Sections 20.6–20.11)
+    # --------------------------------------------------------
+
+    def _init_n3_services(self):
+        """Create shared stateful services used by GUI panels and agents."""
+        from src.core.device_inventory import DeviceInventory
+        from src.core.browser_service import BrowserService
+        from src.core.powershell_service import PowerShellService
+        from src.core.network_service import NetworkService
+        from src.core.software_installer import SoftwareInstaller
+
+        data_dir = Path(DATA)
+        settings = self.settings
+        self._ps_jobs_ui = {}
+        self._ps_live_output = {}
+        self._browser_ui_events = []
+        self._device_scan_thread = None
+        self._last_device_scan = None
+        self._ps_log_dialog = None
+        self.device_scan_status = None
+
+        self.browser_activity_signal.connect(self._on_browser_activity_event)
+        self.command_event_signal.connect(self._on_command_event)
+        self.command_output_signal.connect(self._on_command_output_event)
+        self.command_result_signal.connect(self._on_command_result_event)
+
+        self.device_inventory = None
+        self.browser_service = None
+        self.powershell_service = None
+        self.network_service = None
+        self.software_installer = None
+        try:
+            self.device_inventory = DeviceInventory(path=data_dir / "device_inventory.json")
+        except Exception:
+            self.device_inventory = None
+        try:
+            self.browser_service = BrowserService(
+                screenshot_dir=data_dir / "browser_screenshots",
+                on_activity=lambda event: self.browser_activity_signal.emit(dict(event or {})),
+            )
+        except Exception:
+            self.browser_service = None
+        try:
+            self.powershell_service = PowerShellService(
+                workspace=self.project_path,
+                log_dir=data_dir / "logs" / "commands",
+                output_cap=int(settings.get("command_output_cap", 65536) or 65536),
+                timeout=int(settings.get("command_timeout_seconds", 120) or 120),
+                allow_outside_workspace=bool(settings.get("allow_outside_workspace", False)),
+                redact_env=bool(settings.get("command_redact_env", True)),
+                on_event=lambda event: self.command_event_signal.emit(dict(event or {})),
+                on_output=lambda job_id, stream, text: self.command_output_signal.emit(
+                    str(job_id), str(stream), str(text)),
+            )
+        except Exception:
+            self.powershell_service = None
+        try:
+            self.network_service = NetworkService()
+        except Exception:
+            self.network_service = None
+        try:
+            if self.device_inventory is not None:
+                self.software_installer = SoftwareInstaller(
+                    self.device_inventory,
+                    workspace=self.project_path,
+                    log_dir=data_dir / "logs" / "installs",
+                    output_cap=int(settings.get("command_output_cap", 65536) or 65536),
+                    on_event=lambda event: self.command_event_signal.emit(dict(event or {})),
+                )
+        except Exception:
+            self.software_installer = None
+
+        self._n3_services = {}
+        for key, service in (("device_inventory", self.device_inventory),
+                             ("browser", self.browser_service),
+                             ("powershell", self.powershell_service),
+                             ("network", self.network_service),
+                             ("software_installer", self.software_installer)):
+            if service is not None:
+                self._n3_services[key] = service
+
+    # -- browser activity panel ----------------------------------------
+    @staticmethod
+    def _format_browser_event(event) -> str:
+        ts = str(event.get("timestamp") or "")
+        if len(ts) >= 19:
+            ts = ts[11:19]
+        line = f"{ts}  {event.get('action', '')}  [{event.get('status', '')}]"
+        url = str(event.get("url") or "")
+        detail = str(event.get("detail") or "")
+        if url:
+            line += f"  {url}"
+        if detail:
+            line += f" — {detail[:140]}"
+        return line
+
+    def _browser_status_text(self, last_event=None) -> str:
+        service = getattr(self, "browser_service", None)
+        if service is None:
+            return "Browser service is unavailable."
+        try:
+            state = "running" if service.running else "not running"
+            busy = " · busy" if service.busy() else ""
+        except Exception:
+            state, busy = "unknown", ""
+        text = f"Browser {state}{busy}"
+        if isinstance(last_event, dict) and last_event:
+            text += (f" — last: {last_event.get('action', '')} "
+                     f"[{last_event.get('status', '')}] {str(last_event.get('url') or '')[:90]}")
+        return text
+
+    def _on_browser_activity_event(self, event):
+        if not isinstance(event, dict):
+            return
+        self._browser_ui_events.append(dict(event))
+        self._browser_ui_events = self._browser_ui_events[-150:]
+        list_widget = getattr(self, "browser_activity_list", None)
+        if list_widget is not None:
+            try:
+                list_widget.insertItem(0, self._format_browser_event(event))
+                while list_widget.count() > 150:
+                    list_widget.takeItem(list_widget.count() - 1)
+            except Exception:
+                pass
+        status_label = getattr(self, "browser_activity_status", None)
+        if status_label is not None:
+            try:
+                status_label.setText(self._browser_status_text(event))
+            except Exception:
+                pass
+
+    def refresh_browser_activity(self):
+        list_widget = getattr(self, "browser_activity_list", None)
+        status_label = getattr(self, "browser_activity_status", None)
+        service = getattr(self, "browser_service", None)
+        events = []
+        if service is not None:
+            try:
+                events = service.recent_activity(150)
+            except Exception:
+                events = []
+        if not events:
+            events = list(getattr(self, "_browser_ui_events", [])[-150:])
+        if list_widget is not None:
+            try:
+                list_widget.clear()
+                for event in reversed(events):
+                    if isinstance(event, dict):
+                        list_widget.addItem(self._format_browser_event(event))
+            except Exception:
+                pass
+        if status_label is not None:
+            try:
+                status_label.setText(self._browser_status_text(events[-1] if events else None))
+            except Exception:
+                pass
+
+    def stop_browser_activity(self):
+        service = getattr(self, "browser_service", None)
+        if service is None:
+            return
+        try:
+            self.status.showMessage("Stopping the Talven browser…")
+        except Exception:
+            pass
+
+        def worker():
+            try:
+                result = service.stop()
+            except Exception as exc:
+                result = {"ok": False, "status": "failed", "error": str(exc)}
+            self.command_result_signal.emit({"source": "browser", **dict(result or {})})
+
+        threading.Thread(target=worker, daemon=True, name="talven-browser-stop").start()
+
+    # -- PowerShell command timeline ------------------------------------
+    def _update_ps_timeline(self, job):
+        if not isinstance(job, dict):
+            return
+        job_id = str(job.get("id") or "")
+        if not job_id:
+            return
+        self._ps_jobs_ui[job_id] = dict(job)
+        timeline = getattr(self, "ps_command_timeline", None)
+        if timeline is None:
+            return
+        status = str(job.get("status") or "")
+        if status == "running" and job.get("cancellation_requested"):
+            status = "stopping"
+        command = str(job.get("command") or "").replace("\n", " ")
+        line = f"[{status}] {job.get('kind', 'command')} · {command[:120]} · {job_id}"
+        try:
+            for row in range(timeline.count()):
+                item = timeline.item(row)
+                if item is not None and item.data(Qt.ItemDataRole.UserRole) == job_id:
+                    item.setText(line)
+                    if timeline.currentItem() is item:
+                        self._render_ps_job_output(job_id)
+                    return
+            item = QListWidgetItem(line)
+            item.setData(Qt.ItemDataRole.UserRole, job_id)
+            timeline.insertItem(0, item)
+            while timeline.count() > 100:
+                timeline.takeItem(timeline.count() - 1)
+        except Exception:
+            pass
+
+    def _on_command_event(self, event):
+        if not isinstance(event, dict):
+            return
+        job = event.get("job") if isinstance(event.get("job"), dict) else None
+        if job is not None:
+            job_id = str(job.get("id") or "")
+            if event.get("type") == "command_started" and job_id:
+                self._ps_live_output[job_id] = ""
+            self._update_ps_timeline(job)
+
+    def _on_command_output_event(self, job_id, stream, text):
+        job_id = str(job_id or "")
+        if job_id:
+            live = self._ps_live_output.get(job_id, "")
+            if len(live) < 200_000 and text:
+                self._ps_live_output[job_id] = live + str(text)
+        timeline = getattr(self, "ps_command_timeline", None)
+        if timeline is not None and timeline.currentItem() is not None:
+            try:
+                item = timeline.currentItem()
+                if item.data(Qt.ItemDataRole.UserRole) == job_id:
+                    self._render_ps_job_output(job_id)
+            except Exception:
+                pass
+
+    def _render_ps_job_output(self, job_id):
+        service = getattr(self, "powershell_service", None)
+        output = getattr(self, "ps_command_output", None)
+        if service is None or output is None:
+            return
+        try:
+            job = service.get_job(job_id)
+        except Exception:
+            job = {}
+        if not isinstance(job, dict) or not job.get("id"):
+            job = self._ps_jobs_ui.get(job_id, {})
+        if not isinstance(job, dict) or not job.get("id"):
+            return
+        header = [
+            f"$ {job.get('command', '')}",
+            f"status: {job.get('status', '')} | exit: {job.get('exit_code', '—')} | "
+            f"duration: {job.get('duration_seconds', '—')}s | cwd: {job.get('cwd', '')}",
+            f"id: {job_id}" + (
+                " | output truncated (cap reached) — use Open output for the full log"
+                if job.get("output_truncated") else ""),
+        ]
+        if job.get("error"):
+            header.append(f"error: {job.get('error')}")
+        body = str(job.get("stdout") or "") + str(job.get("stderr") or "")
+        output.setPlainText("\n".join(header) + "\n\n" + body)
+        try:
+            bar = output.verticalScrollBar()
+            bar.setValue(bar.maximum())
+        except Exception:
+            pass
+
+    def show_selected_powershell_output(self, current=None, previous=None):
+        timeline = getattr(self, "ps_command_timeline", None)
+        if timeline is None or timeline.currentItem() is None:
+            return
+        try:
+            job_id = timeline.currentItem().data(Qt.ItemDataRole.UserRole)
+        except Exception:
+            job_id = ""
+        if job_id:
+            self._render_ps_job_output(str(job_id))
+
+    def _confirm_managed_powershell(self, command, risk) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Confirm PowerShell command")
+        box.setText(str(risk.get("reason") or "This command needs explicit confirmation."))
+        box.setInformativeText(
+            f"Command:\n{command[:800]}\n\nRisk: {risk.get('risk', 'unknown')}\n"
+            f"Administrator: {'required' if risk.get('requires_admin') else 'not required'}")
+        run_btn = box.addButton("Run once", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(run_btn)
+        box.exec()
+        return box.clickedButton() is run_btn
+
+    def _start_managed_powershell(self, command, *, background=False, confirmed=False):
+        service = getattr(self, "powershell_service", None)
+        if service is None:
+            try:
+                self.status.showMessage("PowerShell service is unavailable.")
+            except Exception:
+                pass
+            return
+
+        def worker():
+            try:
+                result = service.run_command(command, confirmed=confirmed, background=background)
+            except Exception as exc:
+                result = {"ok": False, "status": "failed",
+                          "error": f"{type(exc).__name__}: {exc}"}
+            self.command_result_signal.emit({"source": "powershell", **dict(result or {})})
+
+        threading.Thread(target=worker, daemon=True, name="talven-powershell").start()
+
+    def run_managed_powershell(self, checked=False, *, background=False):
+        field = getattr(self, "ps_command_input", None)
+        command = field.text().strip() if field is not None else ""
+        if not command:
+            return
+        try:
+            from src.core.powershell_service import classify_command, is_admin
+            risk = classify_command(command, cwd=str(self.project_path),
+                                    workspace=str(self.project_path))
+        except Exception:
+            risk = {"risk": "ordinary", "requires_confirmation": False,
+                    "requires_admin": False}
+        confirmed = False
+        if risk.get("requires_confirmation"):
+            if risk.get("requires_admin") and not is_admin():
+                QMessageBox.warning(
+                    self, "Administrator required",
+                    "This command needs administrator rights. Talven will not bypass "
+                    "UAC or elevate silently. Restart Talven as administrator yourself "
+                    "after reviewing what it changes.")
+                return
+            if not self._confirm_managed_powershell(command, risk):
+                return
+            confirmed = True
+        if field is not None:
+            field.clear()
+        self._start_managed_powershell(command, background=background, confirmed=confirmed)
+
+    def run_managed_powershell_background(self, checked=False):
+        return self.run_managed_powershell(background=True)
+
+    def stop_selected_powershell_job(self):
+        timeline = getattr(self, "ps_command_timeline", None)
+        service = getattr(self, "powershell_service", None)
+        if timeline is None or timeline.currentItem() is None or service is None:
+            return
+        try:
+            job_id = str(timeline.currentItem().data(Qt.ItemDataRole.UserRole) or "")
+        except Exception:
+            job_id = ""
+        if not job_id:
+            return
+
+        def worker():
+            try:
+                result = service.stop_job(job_id)
+            except Exception as exc:
+                result = {"ok": False, "status": "failed", "error": str(exc)}
+            self.command_result_signal.emit({"source": "powershell_stop", **dict(result or {})})
+
+        threading.Thread(target=worker, daemon=True, name="talven-powershell-stop").start()
+
+    def copy_selected_powershell_output(self):
+        output = getattr(self, "ps_command_output", None)
+        if output is None:
+            return
+        text = output.toPlainText()
+        if not text:
+            self.show_selected_powershell_output()
+            text = output.toPlainText()
+        try:
+            QApplication.clipboard().setText(text)
+            self.status.showMessage("Copied command output to the clipboard.")
+        except Exception:
+            pass
+
+    def _open_log_file(self, path):
+        if not path:
+            return
+        try:
+            from PyQt6.QtCore import QUrl
+            from PyQt6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        except Exception:
+            pass
+
+    def open_selected_powershell_log(self):
+        timeline = getattr(self, "ps_command_timeline", None)
+        service = getattr(self, "powershell_service", None)
+        if timeline is None or timeline.currentItem() is None or service is None:
+            return None
+        try:
+            job_id = str(timeline.currentItem().data(Qt.ItemDataRole.UserRole) or "")
+        except Exception:
+            job_id = ""
+        if not job_id:
+            return None
+        log_text = ""
+        try:
+            log_text = service.read_log(job_id) or ""
+        except Exception:
+            log_text = ""
+        if not log_text:
+            try:
+                self.status.showMessage("No full log is available for that command.")
+            except Exception:
+                pass
+            return None
+        path = ""
+        try:
+            job = service.get_job(job_id)
+            if isinstance(job, dict):
+                path = str(job.get("full_log_path") or "")
+        except Exception:
+            path = ""
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Command output — {job_id}")
+        dialog.resize(900, 620)
+        layout = QVBoxLayout(dialog)
+        info = QLabel(
+            f"Complete log for {job_id}. The timeline output is capped; this log is not.")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        viewer = QTextEdit()
+        viewer.setReadOnly(True)
+        viewer.setObjectName("TerminalOutput")
+        viewer.setPlainText(log_text)
+        layout.addWidget(viewer, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        if path:
+            open_file = buttons.addButton("Open log file", QDialogButtonBox.ButtonRole.ActionRole)
+            open_file.clicked.connect(lambda checked=False, p=path: self._open_log_file(p))
+        layout.addWidget(buttons)
+        self._ps_log_dialog = dialog
+        dialog.show()
+        return dialog
+
+    def _on_command_result_event(self, result):
+        if not isinstance(result, dict):
+            return
+        source = str(result.get("source") or "")
+        if source == "browser":
+            self.refresh_browser_activity()
+            try:
+                self.status.showMessage(
+                    "Talven browser stopped." if result.get("ok") else
+                    f"Browser stop: {result.get('error') or result.get('status') or 'failed'}")
+            except Exception:
+                pass
+            return
+        if result.get("id"):
+            self._update_ps_timeline(result)
+        if source in {"powershell", "powershell_stop"}:
+            status = str(result.get("status") or "")
+            if not result.get("ok") and status != "running":
+                try:
+                    self.status.showMessage(
+                        f"PowerShell: {status} — {result.get('error') or ''}"[:200])
+                except Exception:
+                    pass
+
+    # -- device inventory ----------------------------------------------
+    @staticmethod
+    def _format_device_inventory(data) -> list:
+        os_info = data.get("os") or {}
+        cpu = data.get("cpu") or {}
+        ram = data.get("ram") or {}
+        gpus = data.get("gpus") or []
+        lines = []
+        freshness = f"Captured {data.get('captured_at') or 'unknown'} — measured (read-only)"
+        if data.get("from_cache"):
+            freshness += f", cached {data.get('cache_age_seconds')}s ago"
+        if data.get("stale"):
+            freshness += " — STALE: re-scan for current values"
+        lines.append(freshness)
+        lines.append(
+            f"OS: {os_info.get('name', 'unknown')} {os_info.get('edition', '')} "
+            f"build {os_info.get('build', 'unknown')} ({os_info.get('architecture', 'unknown')})")
+        lines.append(
+            f"CPU: {cpu.get('name', 'unknown')} ({cpu.get('logical_cores', 'unknown')} logical cores) · "
+            f"RAM: {ram.get('total_mib', 'unknown')} MiB")
+        gpu_text = ", ".join(
+            f"{g.get('name', 'unknown')} ({g.get('vram_mib', 'unknown')} MiB VRAM)"
+            for g in gpus if isinstance(g, dict)) or "unknown"
+        lines.append(f"GPU: {gpu_text}")
+        disk_items = (data.get("disks") or {}).get("items") or []
+        if disk_items:
+            lines.append("Disks: " + "; ".join(
+                f"{d.get('drive', '?')} {d.get('free_gib', '?')} GiB free of "
+                f"{d.get('total_gib', '?')} GiB"
+                for d in disk_items[:6] if isinstance(d, dict)))
+        display_items = (data.get("displays") or {}).get("items") or []
+        if display_items:
+            lines.append("Displays: " + "; ".join(
+                f"{d.get('width', '?')}×{d.get('height', '?')}"
+                + (" (primary)" if d.get("primary") else "")
+                for d in display_items[:4] if isinstance(d, dict)))
+        power = data.get("power") or {}
+        if power:
+            lines.append(
+                f"Power: {power.get('ac_line_status', 'unknown')} · battery "
+                f"{power.get('percent', 'unknown')}%")
+        tools = data.get("dev_tools") or {}
+        available = [
+            f"{t.get('name', key)} {t.get('version') or ''}".strip()
+            for key, t in tools.items() if isinstance(t, dict) and t.get("available")]
+        lines.append(
+            f"Installed apps: {len(data.get('applications') or [])} · "
+            f"Developer tools available ({len(available)}): "
+            + (", ".join(available)[:400] or "none"))
+        procs = data.get("processes") or {}
+        if procs:
+            lines.append(
+                f"Processes: {procs.get('total', 'unknown')} observed · "
+                f"Talven-owned children: {len(procs.get('talven_children') or [])}")
+        unknown = data.get("unknown_fields") or []
+        lines.append("Unknown fields (never guessed): " + (", ".join(unknown) or "none"))
+        lines.append("Privacy: " + str(
+            data.get("privacy_note")
+            or "Local read-only inventory; never uploaded; no credentials or product keys."))
+        return lines
+
+    def _device_inventory_lines(self) -> list:
+        inventory = getattr(self, "device_inventory", None)
+        if inventory is None:
+            return ["Device inventory is unavailable."]
+        try:
+            data = inventory.peek() if hasattr(inventory, "peek") else None
+        except Exception:
+            data = None
+        if not data:
+            return ["No snapshot yet. Select “Scan this PC (read-only)” to collect "
+                    "hardware, installed apps, developer tools and running processes. "
+                    "Nothing is uploaded."]
+        return self._format_device_inventory(data)
+
+    def scan_device_inventory(self):
+        inventory = getattr(self, "device_inventory", None)
+        if inventory is None:
+            return
+        thread = getattr(self, "_device_scan_thread", None)
+        try:
+            if thread is not None and thread.isRunning():
+                return
+        except Exception:
+            pass
+        try:
+            if getattr(self, "device_scan_status", None) is not None:
+                self.device_scan_status.setText("Scanning this PC (read-only)…")
+        except Exception:
+            pass
+        worker = DeviceScanWorker(inventory)
+        worker.scan_finished.connect(self._on_device_scan_finished)
+        self._device_scan_thread = worker
+        worker.start()
+
+    def _on_device_scan_finished(self, result):
+        self._device_scan_thread = None
+        ok = bool(result.get("ok")) if isinstance(result, dict) else False
+        self._last_device_scan = result
+        try:
+            self.log_activity(
+                "Device inventory scan completed (read-only)." if ok
+                else f"Device inventory scan failed: {result.get('error', '')}")
+        except Exception:
+            pass
+        try:
+            self.refresh_health()
+        except Exception:
+            pass
+
     def refresh_health(self):
         if not hasattr(self, "health_layout"):
             return
@@ -5745,6 +6362,29 @@ class TalvenWindow(QMainWindow):
         self._health_section("Warnings", warn_lines or ["No warnings."])
         recs = snapshot.get("recommendations", []) or []
         self._health_section("Recommendations", recs[:10] or ["Nothing to recommend."])
+        # N3 device inventory: read-only, cached snapshots only on refresh;
+        # scanning runs in a background thread.
+        self._health_section("Device inventory", self._device_inventory_lines())
+        device_row = QHBoxLayout()
+        scan_btn = QPushButton("Scan this PC (read-only)")
+        scan_btn.setToolTip(
+            "Collect hardware, installed apps, developer tools and running "
+            "processes locally. Nothing is uploaded.")
+        scan_btn.clicked.connect(self.scan_device_inventory)
+        scanning = False
+        try:
+            thread = getattr(self, "_device_scan_thread", None)
+            scanning = thread is not None and thread.isRunning()
+        except Exception:
+            scanning = False
+        self.device_scan_status = QLabel(
+            "Scanning this PC (read-only)…" if scanning
+            else "Read-only local inventory · never uploaded")
+        self.device_scan_status.setObjectName("Muted")
+        self.device_scan_status.setWordWrap(True)
+        device_row.addWidget(self.device_scan_status, 1)
+        device_row.addWidget(scan_btn)
+        self.health_layout.addLayout(device_row)
         self.health_layout.addStretch()
 
     # --------------------------------------------------------
@@ -6351,6 +6991,7 @@ class TalvenWindow(QMainWindow):
                     self.provider,
                     self.project_path,
                     _mode, self.settings,
+                    services=getattr(self, "_n3_services", None),
                 )
                 self._attach_orchestrator(self.agent)
 
@@ -6440,7 +7081,8 @@ class TalvenWindow(QMainWindow):
                 if provider is None:
                     return None
                 _mode = "chatbot" if self.settings.get("chatbot_mode", False) else "developer"
-                agent = build_agent(provider, self.project_path, _mode, self.settings)
+                agent = build_agent(provider, self.project_path, _mode, self.settings,
+                                    services=getattr(self, "_n3_services", None))
                 self._attach_orchestrator(agent)
                 if agent is None:
                     return None
@@ -8555,6 +9197,25 @@ class TalvenWindow(QMainWindow):
         try:
             from src.core.agent import apply_settings_overrides
             apply_settings_overrides(settings)
+        except Exception:
+            pass
+        # N3 service tunables apply immediately.
+        try:
+            psh = getattr(self, "powershell_service", None)
+            if psh is not None:
+                psh.configure(
+                    output_cap=int(settings.get("command_output_cap", 65536) or 65536),
+                    timeout=int(settings.get("command_timeout_seconds", 120) or 120),
+                    allow_outside_workspace=bool(settings.get("allow_outside_workspace", False)),
+                    redact_env=bool(settings.get("command_redact_env", True)),
+                )
+                psh.set_workspace(self.project_path)
+            installer = getattr(self, "software_installer", None)
+            if installer is not None:
+                installer.workspace = Path(self.project_path).resolve()
+                installer.output_cap = (
+                    psh.output_cap if psh is not None else
+                    max(1024, min(int(settings.get("command_output_cap", 65536) or 65536), 2_000_000)))
         except Exception:
             pass
         # Keep the always-visible controls coherent with saved defaults.

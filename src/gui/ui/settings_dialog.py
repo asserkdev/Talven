@@ -146,6 +146,10 @@ def _dialog_defaults() -> dict:
         "orchestrator_allow_remote": False,
         "orchestrator_unload_idle": True,
         "orchestrator_ram_reserve_pct": 15,
+        "allow_outside_workspace": False,
+        "command_timeout_seconds": 120,
+        "command_output_cap": 65536,
+        "command_redact_env": True,
     }
 
 
@@ -1095,6 +1099,43 @@ class SettingsDialog(QDialog):
             "Percentage of physical RAM kept free when deciding usable parallel "
             "capacity for sub-agents.", keywords="memory pressure reserve",
             default=15, validation="0-50", applied="Applies to the next assignment")
+
+        # --- Commands & Workspace Access (N3) -------------------------
+        g = self._group(
+            "Commands & Workspace Access",
+            "Managed PowerShell limits, secret redaction and outside-workspace "
+            "access. Risky commands still require explicit confirmation.")
+        self.command_timeout_seconds = self._spin(
+            "command_timeout_seconds", d, 1, 7200)
+        self._row(
+            g, "Command timeout (seconds)", self.command_timeout_seconds,
+            "Maximum runtime for one managed PowerShell command or job before "
+            "Talven cancels the process tree it started.",
+            keywords="powershell timeout limit command", default=120,
+            validation="1-7200", applied="Applies to the next command")
+        self.command_output_cap = self._spin(
+            "command_output_cap", d, 1024, 2000000)
+        self._row(
+            g, "Retained output cap (characters)", self.command_output_cap,
+            "Maximum streamed output kept in memory for a command. The complete "
+            "log is still written to disk and can be opened or downloaded.",
+            keywords="powershell output cap truncate log", default=65536,
+            validation="1024-2000000", applied="Applies to the next command")
+        self.command_redact_env = self._check("command_redact_env", d)
+        self._row(
+            g, "Redact secrets from command output", self.command_redact_env,
+            "Mask environment-variable values and password/token-like lines in "
+            "streamed output, full logs and audit entries. Disable only for "
+            "trusted local debugging.", keywords="redact secrets env password",
+            default=True, applied="Applies to the next command")
+        self.allow_outside_workspace = self._check(
+            "allow_outside_workspace", d)
+        self._row(
+            g, "Allow commands outside the workspace", self.allow_outside_workspace,
+            "Off by default. When enabled, PowerShell commands may use an "
+            "explicit working directory outside the project; the actual cwd is "
+            "always shown and audited.", keywords="cwd outside workspace folder",
+            default=False, applied="Applies to the next command")
 
         # --- Notifications & Quick Access -----------------------------
         g = self._group(

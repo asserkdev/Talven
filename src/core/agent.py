@@ -556,6 +556,7 @@ class Agent:
         max_autonomous_phases: int = 360,
         memory_enabled: bool = True,
         recall_limit: int = 10,
+        services: Optional[Dict[str, Any]] = None,
     ):
         self.llm           = llm_provider
         self.project_id    = project_id
@@ -575,6 +576,10 @@ class Agent:
         # purely from project files, tools, and conversation context.
         self.memory_enabled = bool(memory_enabled)
         self.recall_limit = min(max(int(recall_limit), 1), 50)
+        # Shared stateful services (N3: device inventory, browser, PowerShell,
+        # network, software installer).  Optional so legacy/headless callers
+        # keep working with per-agent defaults.
+        self.services: Dict[str, Any] = dict(services or {})
 
         # Elite mode is PER-CONVERSATION — not global, not persisted.
         # Activated only for the specific conversation where the activate command was typed.
@@ -586,7 +591,8 @@ class Agent:
         self.ctx_selector  = ContextSelector(max_files=4)
         self.sem_search    = EmbeddingSearch()
         self.task_planner  = TaskPlanner(llm_provider)
-        self.tools         = ToolRegistry(project_path, desktop_operator_enabled=desktop_operator_enabled)
+        self.tools         = ToolRegistry(project_path, desktop_operator_enabled=desktop_operator_enabled,
+                                          services=self.services)
         self.code_analysis = CodeAnalysisTool(project_path)
         self.working_mem   = WorkingMemory()
         self.session_state = SessionState.load()
@@ -1228,7 +1234,46 @@ class Agent:
             inputs = {}
         if self.work_mode in {"Ask", "Plan", "Review"}:
             read_only = {"read_file", "list_files", "search", "web_search", "project_profile", "project_health", "release_check", "review_changes", "list_capabilities", "simulate_plan", "read_url", "summarize", "calculate", "get_time", "search_files", "diff_file", "find_definition", "find_usages", "get_file_structure", "query_knowledge", "list_tasks", "list_goals", "list_skills", "developer", "system", "status", "ask_user", "decide", "learn_url", "git", "request_mode_switch", "request_user_input"}
-            if name not in read_only:
+            # N3 capabilities: only their inspection/reporting actions are
+            # available in Ask/Plan/Review.  Executing, navigating, changing
+            # network/software, or launching anything requires Build.
+            n3_read_only = {
+                "device": None,  # the whole tool is read-only inventory
+                "browser": {
+                    "status", "state", "inspect", "read", "page", "extract",
+                    "evidence_extract", "cite", "evidence", "citations", "sources",
+                    "activity", "activity_log", "tabs", "list_tabs",
+                },
+                "powershell": {
+                    "sessions", "list_sessions", "jobs", "recent", "list_jobs",
+                    "status", "job_status", "job", "output", "job_output",
+                    "read_log", "log", "classify", "risk",
+                },
+                "network": {
+                    "snapshot", "status", "inspect", "diagnose", "diagnosis",
+                    "authorize_target", "authorize", "revoke_target", "revoke",
+                    "authorized_targets", "targets", "check_target", "check",
+                    "ping", "resolve", "resolve_host", "dns", "history", "changes",
+                    "recent_audit", "audit", "preview_change", "preview",
+                },
+                "software": {
+                    "plan", "plan_install", "install_plan", "plan_project",
+                    "plan_project_dependency", "install_status", "status", "result",
+                    "plans", "list_plans", "recent", "recent_installs",
+                    "installations", "read_log", "log", "uninstall_guidance",
+                    "uninstall", "rollback_guidance",
+                },
+            }
+            if name in n3_read_only:
+                if n3_read_only[name] is not None:
+                    default_actions = {"browser": "status", "network": "snapshot",
+                                       "software": "plans", "powershell": "run"}
+                    action = str(inputs.get("action") or default_actions.get(name, "")).strip().lower()
+                    if action not in n3_read_only[name]:
+                        return {"success": False,
+                                "error": (f"{name} action '{action or 'default'}' is unavailable in "
+                                          f"{self.work_mode} mode. Switch to Build to make changes.")}
+            elif name not in read_only:
                 return {"success": False, "error": f"{name} is unavailable in {self.work_mode} mode. Switch to Build to make changes."}
             # terminate changes machine state: Build-only even though the
             # system tool itself is readable everywhere.
@@ -2134,6 +2179,7 @@ class Agent:
         return ToolRegistry(
             self.project_path,
             desktop_operator_enabled=getattr(self, "_desktop_enabled", True),
+            services=getattr(self, "services", None),
         )
 
     # ── Planning ──────────────────────────────────────────────────────────────
