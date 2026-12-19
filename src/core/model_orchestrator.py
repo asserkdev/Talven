@@ -666,13 +666,13 @@ class ModelOrchestrator:
         privacy_mode = str(privacy or "private").strip().casefold()
         if allow_remote is None:
             allow_remote = bool(cfg.get("orchestrator_allow_remote", False))
-        hard = self._automation_hardware(hardware) if (
-            hardware is not None or any(
-                str(c.get("kind") or "local") != "remote"
-                for c in (choices or []))) else {}
-        choices_list = list(choices) if choices is not None else self._choices(cfg, hard or None)
+        if isinstance(hardware, dict) and hardware:
+            hard = self._automation_hardware(hardware)
+        else:
+            hard = self._detect_hardware()
+        choices_list = list(choices) if choices is not None else self._choices(cfg, hard)
         coordinator = self._coordinator(cfg, choices_list)
-        capacity = self.compute_capacity(hardware=hard or None, assignments=assignments)
+        capacity = self.compute_capacity(hardware=hard, assignments=assignments)
 
         evaluated: List[Dict[str, Any]] = []
         for raw in choices_list:
@@ -1178,6 +1178,7 @@ class ModelOrchestrator:
             if cancelled:
                 assignment["status"] = "cancelled"
                 assignment["error"] = "Cancelled by user."
+                assignment["output"] = ""
                 assignment["progress"] = min(100, int(assignment.get("progress") or 0))
                 assignment["checkpoint"] = {"step": "cancelled", "updated": self._now(),
                                             "tool_calls": len(tool_results), "duration_seconds": duration}
@@ -1206,8 +1207,6 @@ class ModelOrchestrator:
             stats["total_duration_s"] = round(
                 float(stats.get("total_duration_s") or 0.0) + duration, 3)
             stats["last_used"] = self._now()
-            self._threads.pop(assignment_id, None)
-            self._cancel_events.pop(assignment_id, None)
             self._save_state()
             unloaded = self._maybe_unload_idle_locked()
         self._diag(
@@ -1222,6 +1221,19 @@ class ModelOrchestrator:
                      "tool_calls": len(tool_results)})
         self._notify({"event": "assignment_finished", "assignment_id": assignment_id,
                       "assignment": copy.deepcopy(assignment), "unloaded": unloaded})
+        # A finished slot may unblock the next queued assignment (including one
+        # that was sequenced behind a write/side-effect conflict).
+        if assignment["status"] != "cancelled":
+            try:
+                self.start_ready(
+                    runner=runner if runner is not None else self._runner, limit=1)
+            except Exception as exc:
+                self._diag("subagent_dispatch_failed",
+                           f"Could not dispatch the next queued sub-agent: {exc}",
+                           severity="WARNING", operation_id=assignment_id)
+        with self._lock:
+            self._threads.pop(assignment_id, None)
+            self._cancel_events.pop(assignment_id, None)
 
     @staticmethod
     def _normalize_result(result_obj: Any, error: str) -> Tuple[bool, str, str, List[Any], str]:
@@ -1311,11 +1323,18 @@ class ModelOrchestrator:
 
     def wait(self, timeout: Optional[float] = None) -> Dict[str, Any]:
         deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
-        with self._lock:
-            threads = list(self._threads.values())
-        for thread in threads:
-            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
-            thread.join(timeout=remaining)
+        while True:
+            with self._lock:
+                threads = [t for t in self._threads.values() if t.is_alive()]
+            if not threads:
+                break
+            for thread in threads:
+                remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+                if remaining is not None and remaining <= 0:
+                    return self.team_snapshot()
+                thread.join(timeout=remaining)
+            if deadline is not None and time.monotonic() >= deadline:
+                break
         return self.team_snapshot()
 
     def recover(self) -> List[Dict[str, Any]]:

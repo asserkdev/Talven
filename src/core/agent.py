@@ -1818,6 +1818,10 @@ class Agent:
                 })
             elif isinstance(t, str) and t.strip():
                 tasks.append({"goal": t.strip()})
+        tasks = [
+            task for task in tasks
+            if str(task.get("goal", "")).strip()
+        ]
         if not tasks:
             return {"success": False, "error": "No valid tasks"}
         if self.model_orchestrator is not None:

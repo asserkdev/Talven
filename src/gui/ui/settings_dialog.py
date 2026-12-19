@@ -1065,6 +1065,36 @@ class SettingsDialog(QDialog):
             "its progress and can continue large architecture work without "
             "depending on one chat response.", keywords="phases mission",
             default=360, validation="1-1000", applied="Applies to the next run")
+        self.max_parallel_agents = self._spin("max_parallel_agents", d, 1, 8)
+        self._row(
+            g, "Max simultaneous sub-agents", self.max_parallel_agents,
+            "Upper bound on active sub-agent assignments in the model team. "
+            "Measured RAM pressure lowers the usable number automatically "
+            "(HIGH = 1, MEDIUM = 2).", keywords="orchestrator agents parallel",
+            default=3, validation="1-8", applied="Applies to the next assignment")
+        self.orchestrator_allow_remote = self._check(
+            "orchestrator_allow_remote", d)
+        self._row(
+            g, "Allow remote sub-agent candidates", self.orchestrator_allow_remote,
+            "Off by default. Even when enabled, a remote model is only a "
+            "candidate and task content is never sent to a provider without "
+            "explicit approval for that task.", keywords="remote privacy",
+            default=False, applied="Applies to the next assignment")
+        self.orchestrator_unload_idle = self._check(
+            "orchestrator_unload_idle", d)
+        self._row(
+            g, "Unload idle local sub-agent models", self.orchestrator_unload_idle,
+            "Stops local models that were started only for sub-agent work once "
+            "they finish. The main chat coordinator model is never unloaded.",
+            keywords="unload vram ram", default=True,
+            applied="Applies to the next finished assignment")
+        self.orchestrator_ram_reserve_pct = self._spin(
+            "orchestrator_ram_reserve_pct", d, 0, 50)
+        self._row(
+            g, "Sub-agent RAM safety reserve (%)", self.orchestrator_ram_reserve_pct,
+            "Percentage of physical RAM kept free when deciding usable parallel "
+            "capacity for sub-agents.", keywords="memory pressure reserve",
+            default=15, validation="0-50", applied="Applies to the next assignment")
 
         # --- Notifications & Quick Access -----------------------------
         g = self._group(
